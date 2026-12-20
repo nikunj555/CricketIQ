@@ -9,8 +9,6 @@ from backend.app.services.video_service import video_service
 from backend.app.services.pose_service import pose_service
 
 client = TestClient(app)
-from backend.tests.conftest import make_test_auth_headers
-client.headers.update(make_test_auth_headers())
 
 
 def test_rotated_clip_read_upright(tmp_path):

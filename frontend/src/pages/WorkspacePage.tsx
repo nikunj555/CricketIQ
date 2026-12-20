@@ -76,36 +76,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ sessionId, onSelec
   const [isSwitchingStriker, setIsSwitchingStriker] = useState<boolean>(false);
   const [dismissMismatch, setDismissMismatch] = useState<boolean>(false);
   const [learningVideos, setLearningVideos] = useState<LearningVideo[]>([]);
-  const [signedOriginalUrl, setSignedOriginalUrl] = useState<string>('');
-  const [signedAnnotatedUrl, setSignedAnnotatedUrl] = useState<string>('');
-  const [mediaRefreshTick, setMediaRefreshTick] = useState<number>(0);
-
-  const originalFileName = analysis?.video_filename || '';
-  const annotatedFileName = analysis?.annotated_video_path
-    ? analysis.annotated_video_path.split('/').pop() || ''
-    : '';
-
-  // Sign per-user media URLs above every early return; no-op when filenames are not loaded yet
-  useEffect(() => {
-    let active = true;
-    if (originalFileName) {
-      api
-        .signMediaUrl('original', originalFileName)
-        .then((u) => { if (active) setSignedOriginalUrl(u); })
-        .catch(() => { if (active) setSignedOriginalUrl(''); });
-    }
-    if (annotatedFileName) {
-      api
-        .signMediaUrl('annotated', annotatedFileName)
-        .then((u) => { if (active) setSignedAnnotatedUrl(u); })
-        .catch(() => { if (active) setSignedAnnotatedUrl(''); });
-    }
-    return () => { active = false; };
-  }, [originalFileName, annotatedFileName, mediaRefreshTick]);
-
-  const refreshSignedMediaOnce = () => {
-    setMediaRefreshTick((t) => (t < 3 ? t + 1 : t));
-  };
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const syncedVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -730,8 +700,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ sessionId, onSelec
     return 4;
   };
 
-  const originalVideoUrl = originalFileName ? signedOriginalUrl : '';
-  const annotatedVideoUrl = annotatedFileName ? signedAnnotatedUrl : '';
+  const originalVideoUrl = analysis ? api.getVideoUrl(`/api/video/original/${analysis.video_filename}`) : '';
+  const annotatedVideoUrl = analysis?.annotated_video_path ? api.getVideoUrl(analysis.annotated_video_path) : '';
   const primaryVideoSource = singleSource === 'annotated' && annotatedVideoUrl ? annotatedVideoUrl : originalVideoUrl;
 
   // Calibrated Plain-English Confidence Variables
@@ -1409,7 +1379,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ sessionId, onSelec
             <video
               ref={videoRef}
               src={primaryVideoSource}
-              onError={refreshSignedMediaOnce}
               onEnded={() => {
                 setIsPlaying(false);
                 setHasEnded(true);
@@ -1473,7 +1442,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ sessionId, onSelec
               <video
                 ref={videoRef}
                 src={originalVideoUrl}
-                onError={refreshSignedMediaOnce}
                 onEnded={() => {
                   setIsPlaying(false);
                   setHasEnded(true);

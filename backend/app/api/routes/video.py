@@ -7,13 +7,11 @@ import logging
 import cv2
 from pathlib import Path
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, UploadFile, File, Form, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, UploadFile, File, Form, BackgroundTasks, HTTPException
 from fastapi.responses import FileResponse
 from backend.app.core.config import settings
-from backend.app.core.security import verify_media_signature
 from backend.app.schemas.analysis import VideoUploadResponse, VideoProcessingStatus, StrikerInspectionResponse, StrikerCandidate
 from backend.app.repositories.session_repository import session_repo
-from backend.app.services.auth_service import get_current_user, resolve_user_from_token_str
 from backend.app.services.video_service import video_service
 from backend.app.services.pose_service import pose_service
 from backend.app.services.detector_service import detector_service, Detection
@@ -22,44 +20,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/video", tags=["Video"])
 media_router = APIRouter(prefix="/video", tags=["Video Media"])
-
-
-def _authorize_media_access(
-    kind: str,
-    filename: str,
-    request: Request,
-    exp: Optional[int],
-    uid: Optional[str],
-    sig: Optional[str],
-) -> None:
-    """Allow access only with a valid short-lived HMAC signed URL or a valid Bearer token owning the file."""
-    if exp is not None and uid is not None and sig is not None:
-        if not verify_media_signature(kind, filename, exp, uid, sig):
-            raise HTTPException(status_code=403, detail="Invalid or expired media link.")
-        return
-
-    auth_header = request.headers.get("authorization", "")
-    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
-    user = resolve_user_from_token_str(token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Authentication required.")
-
-    user_id = str(user["id"])
-    clean_name = Path(filename).name
-    for s in session_repo.list_sessions(limit=500, user_id=user_id):
-        if kind == "original" and s.get("original_path") and Path(s["original_path"]).name == clean_name:
-            return
-        if kind == "annotated" and (
-            (s.get("annotated_path") and Path(s["annotated_path"]).name == clean_name)
-            or f"{s.get('session_id')}_annotated.mp4" == clean_name
-        ):
-            return
-        if kind == "thumbnail" and (
-            (s.get("thumbnail_path") and Path(s["thumbnail_path"]).name == clean_name)
-            or f"{s.get('session_id')}_thumb.jpg" == clean_name
-        ):
-            return
-    raise HTTPException(status_code=404, detail="Media file not found.")
 
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MB
@@ -310,9 +270,7 @@ async def upload_video(
     striker_track_id: Optional[str] = Form(None),
     striker_tap_coords: Optional[str] = Form(None),
     manual_crop_box: Optional[str] = Form(None),
-    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    uid = str(current_user["id"])
     # Safely parse striker_track_id (preventing 422 if client sends 'undefined', 'null', or empty string)
     parsed_striker_track_id: Optional[int] = None
     if striker_track_id is not None:
@@ -360,7 +318,6 @@ async def upload_video(
             striker_track_id=parsed_striker_track_id,
             striker_tap_coords=striker_tap_coords,
             manual_crop_box=manual_crop_box,
-            user_id=uid,
         )
     except sqlite3.Error as db_err:
         logger.exception(f"Database error registering session {session_id}: {db_err}")
@@ -382,11 +339,8 @@ async def upload_video(
     )
 
 @router.get("/status/{session_id}", response_model=VideoProcessingStatus)
-def get_processing_status(
-    session_id: str,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    session = session_repo.get_session(session_id, user_id=str(current_user["id"]))
+def get_processing_status(session_id: str):
+    session = session_repo.get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
     return VideoProcessingStatus(
@@ -403,17 +357,15 @@ def select_striker_endpoint(
     session_id: str,
     track_id: int,
     background_tasks: BackgroundTasks,
-    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     Overrides the striker track for an existing video session and triggers re-processing.
     """
-    uid = str(current_user["id"])
-    session = session_repo.get_session(session_id, user_id=uid)
+    session = session_repo.get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
 
-    session_repo.update_striker_track_id(session_id, track_id, user_id=uid)
+    session_repo.update_striker_track_id(session_id, track_id)
     background_tasks.add_task(video_service.process_video_session, session_id)
     return {
         "session_id": session_id,
@@ -422,14 +374,7 @@ def select_striker_endpoint(
     }
 
 @media_router.get("/original/{filename}")
-def get_original_video(
-    filename: str,
-    request: Request,
-    exp: Optional[int] = Query(default=None),
-    uid: Optional[str] = Query(default=None),
-    sig: Optional[str] = Query(default=None),
-):
-    _authorize_media_access("original", filename, request, exp, uid, sig)
+def get_original_video(filename: str):
     path = resolve_safe_media_path(settings.UPLOADS_DIR, filename)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Original video not found or expired.")
@@ -440,14 +385,7 @@ def get_original_video(
     )
 
 @media_router.get("/annotated/{filename}")
-def get_annotated_video(
-    filename: str,
-    request: Request,
-    exp: Optional[int] = Query(default=None),
-    uid: Optional[str] = Query(default=None),
-    sig: Optional[str] = Query(default=None),
-):
-    _authorize_media_access("annotated", filename, request, exp, uid, sig)
+def get_annotated_video(filename: str):
     path = resolve_safe_media_path(settings.ANNOTATED_DIR, filename)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Annotated video not found or expired.")
@@ -458,14 +396,7 @@ def get_annotated_video(
     )
 
 @media_router.get("/thumbnail/{filename}")
-def get_thumbnail(
-    filename: str,
-    request: Request,
-    exp: Optional[int] = Query(default=None),
-    uid: Optional[str] = Query(default=None),
-    sig: Optional[str] = Query(default=None),
-):
-    _authorize_media_access("thumbnail", filename, request, exp, uid, sig)
+def get_thumbnail(filename: str):
     path = resolve_safe_media_path(settings.THUMBNAILS_DIR, filename)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Thumbnail not found or expired.")
@@ -490,16 +421,13 @@ async def debug_video_endpoint(
         temp_path.unlink(missing_ok=True)
 
 @router.get("/debug/{session_id}")
-async def debug_session_endpoint(
-    session_id: str,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
+async def debug_session_endpoint(session_id: str):
     """
     Diagnostic debug endpoint for an existing session (disabled unless ENABLE_DEBUG_ENDPOINTS=true).
     """
     if not settings.ENABLE_DEBUG_ENDPOINTS:
         raise HTTPException(status_code=404, detail="Not Found")
-    session = session_repo.get_session(session_id, user_id=str(current_user["id"]))
+    session = session_repo.get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
     orig_path = Path(session.get("original_path", ""))

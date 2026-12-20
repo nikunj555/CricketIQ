@@ -3,8 +3,6 @@ from fastapi.testclient import TestClient
 from backend.app.main import app
 
 client = TestClient(app)
-from backend.tests.conftest import make_test_auth_headers
-client.headers.update(make_test_auth_headers())
 
 def test_root():
     response = client.get("/")

@@ -33,19 +33,6 @@ def run_smoke_test(fixture_path: Path):
 
     client = TestClient(app)
 
-    # Authenticate via dev-mode OTP flow
-    email = f"smoke_up_{int(time.time())}@jklu.edu.in"
-    r_su = client.post("/api/auth/signup", json={
-        "full_name": "Smoke Upload",
-        "email": email,
-        "password": "SmokePassword1",
-    })
-    assert r_su.status_code == 202, f"Signup failed: {r_su.text}"
-    otp_code = client.get("/api/auth/dev-otp", params={"email": email}).json()["code"]
-    r_ver = client.post("/api/auth/verify-email", json={"email": email, "code": otp_code})
-    assert r_ver.status_code == 200, f"Verify failed: {r_ver.text}"
-    client.headers.update({"Authorization": f"Bearer {r_ver.json()['access_token']}"})
-
     # 1. Health check
     print("\n[Step 1] Checking backend health...")
     health_resp = client.get("/api/health")

@@ -44,49 +44,6 @@ function resolveApiBase(): string {
 
 const API_BASE = resolveApiBase();
 
-export const TOKEN_KEY = 'cricketiq_auth_token';
-
-export interface AuthUser {
-  id: string;
-  email: string;
-  full_name: string;
-  roll_no?: string | null;
-  is_verified: boolean;
-  created_at?: string | null;
-  last_login_at?: string | null;
-}
-
-export function getAuthToken(): string | null {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function setAuthToken(token: string): void {
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export function clearAuthToken(): void {
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // ignore
-  }
-}
-
-type UnauthorizedHandler = (message: string) => void;
-let unauthorizedHandler: UnauthorizedHandler | null = null;
-
-export function setUnauthorizedHandler(fn: UnauthorizedHandler | null): void {
-  unauthorizedHandler = fn;
-}
-
 async function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -94,7 +51,6 @@ async function delay(ms: number): Promise<void> {
 async function apiFetch(input: string, init?: RequestInit, retries: number = 2): Promise<Response> {
   const method = (init?.method || 'GET').toUpperCase();
   const isIdempotentGet = method === 'GET' || method === 'HEAD';
-  const isAuthEndpoint = typeof input === 'string' && input.includes('/api/auth/');
   const isHealthCheck = typeof input === 'string' && input.includes('/health');
   const isUpload =
     typeof input === 'string' &&
@@ -103,12 +59,6 @@ async function apiFetch(input: string, init?: RequestInit, retries: number = 2):
   const maxAttempts = isIdempotentGet ? retries : 0;
   // Health checks allow up to 30s
   const timeoutMs = isHealthCheck ? 30000 : (isUpload ? 300000 : 45000);
-
-  const token = getAuthToken();
-  const mergedHeaders = new Headers(init?.headers || {});
-  if (token && !mergedHeaders.has('Authorization')) {
-    mergedHeaders.set('Authorization', `Bearer ${token}`);
-  }
 
   let lastError: unknown;
 
@@ -119,19 +69,10 @@ async function apiFetch(input: string, init?: RequestInit, retries: number = 2):
     try {
       const fetchInit: RequestInit = {
         ...init,
-        headers: mergedHeaders,
         signal: init?.signal || controller.signal,
       };
       const response = await fetch(input, fetchInit);
       clearTimeout(timeoutId);
-
-      // Clear token and notify app on 401 for protected endpoints
-      if (response.status === 401 && !isAuthEndpoint && token) {
-        clearAuthToken();
-        if (unauthorizedHandler) {
-          unauthorizedHandler('Your session expired. Please sign in again.');
-        }
-      }
 
       // Retry transient 502/503/504 only on idempotent GETs
       if (
@@ -174,17 +115,6 @@ async function apiFetch(input: string, init?: RequestInit, retries: number = 2):
   throw lastError;
 }
 
-async function parseErrorDetail(res: Response, fallback: string): Promise<string> {
-  try {
-    const data = await res.json();
-    if (typeof data?.detail === 'string') return data.detail;
-    if (typeof data?.message === 'string') return data.message;
-  } catch {
-    // ignore JSON parse failure
-  }
-  return fallback;
-}
-
 export const api = {
   async getHealth() {
     const res = await apiFetch(`${API_BASE}/health`);
@@ -200,10 +130,6 @@ export const api = {
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', `${API_BASE}/video/upload`);
-        const token = getAuthToken();
-        if (token) {
-          xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-        }
         // 0 = no arbitrary timeout abort on upload stream; background processing runs asynchronously
         xhr.timeout = 0;
 
@@ -535,121 +461,15 @@ export const api = {
     return res.json();
   },
 
-  /* =========================================================================
-     JKLU Authentication & Signed Media URLs
-     ========================================================================= */
-
-  async signup(payload: { full_name: string; email: string; password: string; roll_no?: string }) {
-    const res = await apiFetch(`${API_BASE}/auth/signup`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Sign up failed.'));
-    return res.json() as Promise<{ message: string }>;
-  },
-
-  async verifyEmail(email: string, code: string) {
-    const res = await apiFetch(`${API_BASE}/auth/verify-email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, code }),
-    });
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Verification failed.'));
-    return res.json() as Promise<{ access_token: string; token_type: string; user: AuthUser }>;
-  },
-
-  async resendCode(email: string) {
-    const res = await apiFetch(`${API_BASE}/auth/resend-code`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Could not resend code.'));
-    return res.json() as Promise<{ message: string }>;
-  },
-
-  async login(email: string, password: string) {
-    const res = await apiFetch(`${API_BASE}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    if (!res.ok) {
-      const detail = await parseErrorDetail(res, 'Invalid email or password');
-      const err = new Error(detail) as Error & { status?: number };
-      err.status = res.status;
-      throw err;
-    }
-    return res.json() as Promise<{ access_token: string; token_type: string; user: AuthUser }>;
-  },
-
-  async forgotPassword(email: string) {
-    const res = await apiFetch(`${API_BASE}/auth/forgot-password`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Request failed.'));
-    return res.json() as Promise<{ message: string }>;
-  },
-
-  async resetPassword(email: string, code: string, new_password: string) {
-    const res = await apiFetch(`${API_BASE}/auth/reset-password`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, code, new_password }),
-    });
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Password reset failed.'));
-    return res.json() as Promise<{ message: string }>;
-  },
-
-  async getMe(): Promise<AuthUser> {
-    const res = await apiFetch(`${API_BASE}/auth/me`);
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Unauthorized'));
-    return res.json();
-  },
-
-  async changePassword(old_password: string, new_password: string) {
-    const res = await apiFetch(`${API_BASE}/auth/change-password`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ old_password, new_password }),
-    });
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Could not change password.'));
-    return res.json() as Promise<{ message: string }>;
-  },
-
-  async deleteAccount(password: string) {
-    const res = await apiFetch(`${API_BASE}/auth/me`, {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
-    });
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Could not delete account.'));
-    return res.json() as Promise<{ message: string }>;
-  },
-
-  async signMediaUrl(kind: 'original' | 'annotated' | 'thumbnail', name: string): Promise<string> {
-    const res = await apiFetch(
-      `${API_BASE}/media/sign?kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`
-    );
-    if (!res.ok) throw new Error(await parseErrorDetail(res, 'Video expired or not found.'));
-    const data = await res.json();
-    return api.getVideoUrl(data.url);
-  },
-
   getWebSocketUrl(sessionId: string): string {
-    const token = getAuthToken();
-    const q = token ? `?token=${encodeURIComponent(token)}` : '';
     if (typeof window !== 'undefined') {
       const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const host = API_BASE.startsWith('http')
         ? new URL(API_BASE).host
         : window.location.host;
-      return `${wsProtocol}//${host}/api/live/ws/${sessionId}${q}`;
+      return `${wsProtocol}//${host}/api/live/ws/${sessionId}`;
     }
-    return `ws://127.0.0.1:8000/api/live/ws/${sessionId}${q}`;
+    return `ws://127.0.0.1:8000/api/live/ws/${sessionId}`;
   },
 
   getVideoUrl(path: string | null | undefined): string {

@@ -39,20 +39,6 @@ def run_smoke_test(base_url: str = None):
         from backend.app.main import app
         client = TestClient(app)
 
-    # Sign in using dev-mode OTP flow so protected endpoints succeed
-    email = f"smoke_{int(time.time())}@jklu.edu.in"
-    r_su = client.post("/api/auth/signup", json={
-        "full_name": "Smoke Test",
-        "email": email,
-        "password": "SmokePassword1",
-    })
-    if r_su.status_code == 202:
-        r_otp = client.get("/api/auth/dev-otp", params={"email": email})
-        if r_otp.status_code == 200:
-            r_ver = client.post("/api/auth/verify-email", json={"email": email, "code": r_otp.json()["code"]})
-            if r_ver.status_code == 200:
-                client.headers.update({"Authorization": f"Bearer {r_ver.json()['access_token']}"})
-
     passed_count = 0
     total_checks = 7
 

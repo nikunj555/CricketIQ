@@ -1,7 +1,7 @@
 import json
 import logging
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from backend.app.schemas.live import (
     LiveFrameRequest,
     LivePoseState,
@@ -10,27 +10,19 @@ from backend.app.schemas.live import (
     LiveSessionSummary,
 )
 from backend.app.services.live_coach_service import live_coach_service
-from backend.app.services.auth_service import get_current_user, resolve_user_from_token_str
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/live", tags=["Live Batting Coach"])
 
 
-def _scoped_live_session_id(user_id: str, session_id: str) -> str:
-    return f"u_{user_id}:{session_id}"
-
-
 @router.post("/process-frame", response_model=LivePoseState)
-def process_live_frame(
-    payload: LiveFrameRequest,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
+def process_live_frame(payload: LiveFrameRequest):
     img = live_coach_service.decode_base64_image(payload.image_base64)
     if img is None:
         raise HTTPException(status_code=400, detail="Invalid base64 image data")
 
-    session_id = _scoped_live_session_id(str(current_user["id"]), payload.session_id or "default_live_session")
+    session_id = payload.session_id or "default_live_session"
     res = live_coach_service.process_live_frame(
         session_id=session_id,
         image_bgr=img,
@@ -42,14 +34,10 @@ def process_live_frame(
     return res
 
 @router.post("/analyze-attempt", response_model=LiveAttemptFeedback)
-def analyze_attempt(
-    payload: LiveAttemptPayload,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
+def analyze_attempt(payload: LiveAttemptPayload):
     frames_dict = [f.model_dump() for f in payload.frames]
-    scoped_id = _scoped_live_session_id(str(current_user["id"]), payload.session_id)
     feedback = live_coach_service.analyze_completed_attempt(
-        session_id=scoped_id,
+        session_id=payload.session_id,
         shot_type=payload.shot_type,
         handedness=payload.handedness,
         camera_angle=payload.camera_angle,
@@ -59,31 +47,15 @@ def analyze_attempt(
     return feedback
 
 @router.get("/session/{session_id}/attempts", response_model=List[LiveAttemptFeedback])
-def get_session_attempts(
-    session_id: str,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    scoped_id = _scoped_live_session_id(str(current_user["id"]), session_id)
-    sess = live_coach_service.get_or_create_session(scoped_id)
+def get_session_attempts(session_id: str):
+    sess = live_coach_service.get_or_create_session(session_id)
     return sess.completed_attempts
 
 @router.websocket("/ws/{session_id}")
-async def live_stream_websocket(
-    websocket: WebSocket,
-    session_id: str,
-    token: Optional[str] = Query(default=None),
-):
-    """
-    Bidirectional WebSocket stream for ultra-low latency live camera tracking.
-    Client must pass ?token=<jwt>. Closes with code 1008 if invalid.
-    """
-    user = resolve_user_from_token_str(token)
-    if not user:
-        await websocket.close(code=1008)
-        return
-
-    scoped_id = _scoped_live_session_id(str(user["id"]), session_id)
+async def live_stream_websocket(websocket: WebSocket, session_id: str):
+    """Bidirectional WebSocket stream for ultra-low latency live camera tracking."""
     await websocket.accept()
+    scoped_id = session_id
     sess = live_coach_service.get_or_create_session(scoped_id)
     logger.info(f"WebSocket client connected for live session {scoped_id}")
 
