@@ -60,7 +60,7 @@ def health_check():
         "job_running": job_running,
         "limits": {
             "max_mb": settings.MAX_UPLOAD_SIZE_MB,
-            "min_sec": settings.MIN_VIDEO_DURATION_SEC,
+            "min_sec": getattr(settings, "MIN_VIDEO_DURATION_SEC", 0.8),
             "max_sec": settings.MAX_VIDEO_DURATION_SEC,
         },
         "models": {

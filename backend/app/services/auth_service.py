@@ -25,7 +25,7 @@ from backend.app.core.security import (
 )
 from backend.app.repositories.user_repository import user_repo
 from backend.app.schemas.auth import UserPublic
-from backend.app.services.email_service import is_smtp_configured, send_otp_email
+from backend.app.services.email_service import is_email_configured, send_otp_email
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +103,8 @@ def resolve_user_from_token_str(token: Optional[str]) -> Optional[Dict[str, Any]
         return None
 
 
-def _ensure_smtp_or_dev() -> None:
-    if settings.ENV == "production" and not is_smtp_configured():
+def _ensure_email_or_dev() -> None:
+    if settings.ENV == "production" and not is_email_configured():
         raise HTTPException(status_code=503, detail="Email service not configured.")
 
 
@@ -136,7 +136,7 @@ def signup(full_name: str, raw_email: str, password: str, roll_no: Optional[str]
     if pw_err:
         raise HTTPException(status_code=400, detail=pw_err)
 
-    _ensure_smtp_or_dev()
+    _ensure_email_or_dev()
 
     # Rate limit OTP send: 3 per hour per email
     otp_allowed, otp_retry = rate_limiter.check(f"otp_email:{email}", limit=3, window_sec=3600)
@@ -163,7 +163,7 @@ def resend_code(raw_email: str, background_tasks=None) -> str:
     ok, email, email_err = validate_jklu_email(raw_email)
     if not ok:
         raise HTTPException(status_code=400, detail=email_err)
-    _ensure_smtp_or_dev()
+    _ensure_email_or_dev()
 
     otp_allowed, otp_retry = rate_limiter.check(f"otp_email:{email}", limit=3, window_sec=3600)
     if not otp_allowed:
@@ -241,7 +241,7 @@ def forgot_password(raw_email: str, background_tasks=None) -> str:
     ok, email, _ = validate_jklu_email(raw_email)
     if not ok:
         return "If an account exists for that email, a reset code was sent."
-    _ensure_smtp_or_dev()
+    _ensure_email_or_dev()
     otp_allowed, otp_retry = rate_limiter.check(f"otp_email:{email}", limit=3, window_sec=3600)
     if not otp_allowed:
         raise HTTPException(status_code=429, detail="Too many codes requested. Please try again later.", headers={"Retry-After": str(otp_retry)})

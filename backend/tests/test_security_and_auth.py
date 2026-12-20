@@ -307,3 +307,115 @@ def test_cross_user_session_isolation():
     assert client.post(f"/api/analysis/{sid}/reanalyze", json={"shot_type": "Pull Shot"}, headers=ub["headers"]).status_code == 404
     assert client.delete(f"/api/sessions/{sid}", headers=ub["headers"]).status_code == 404
     assert client.get("/api/progress/summary", headers=ub["headers"]).json()["completed_sessions"] == 0
+
+
+# ------------------------------------------------------------------ Brevo HTTPS email tests
+def test_brevo_email_success_logs_only_status(monkeypatch, caplog):
+    from unittest.mock import MagicMock, patch
+    from backend.app.services import email_service
+
+    secret_key = "xkeysib-SUPER_SECRET_TEST_KEY_12345"
+    otp_code = "654321"
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "brevo")
+    monkeypatch.setattr(settings, "BREVO_API_KEY", secret_key)
+    monkeypatch.setattr(settings, "MAIL_FROM_EMAIL", "sender@example.com")
+    monkeypatch.setattr(settings, "MAIL_FROM_NAME", "CricketIQ")
+
+    mock_resp = MagicMock(status_code=201, text='{"messageId":"abc-123"}')
+    with patch.object(email_service.requests, "post", return_value=mock_resp) as mock_post:
+        with caplog.at_level("INFO"):
+            ok = email_service.send_otp_email("student@jklu.edu.in", otp_code, "verify")
+
+    assert ok is True
+    assert mock_post.call_count == 1
+    assert mock_post.call_args.args[0] == email_service.BREVO_API_URL
+    assert mock_post.call_args.kwargs["headers"]["api-key"] == secret_key
+    assert mock_post.call_args.kwargs["timeout"] == 10
+    logs = caplog.text
+    assert "201" in logs
+    assert secret_key not in logs
+    assert otp_code not in logs
+    assert "messageId" not in logs
+
+
+def test_brevo_email_4xx_no_retry_and_5xx_retries_once(monkeypatch, caplog):
+    from unittest.mock import MagicMock, patch
+    from backend.app.services import email_service
+
+    secret_key = "xkeysib-ANOTHER_SECRET_999"
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "brevo")
+    monkeypatch.setattr(settings, "BREVO_API_KEY", secret_key)
+    monkeypatch.setattr(settings, "MAIL_FROM_EMAIL", "sender@example.com")
+    monkeypatch.setattr(email_service.time, "sleep", lambda _: None)
+
+    # 400 client error -> no retry (1 attempt)
+    with patch.object(email_service.requests, "post", return_value=MagicMock(status_code=400, text="bad")) as mp:
+        with caplog.at_level("ERROR"):
+            assert email_service.send_otp_email("a@jklu.edu.in", "111222", "verify") is False
+        assert mp.call_count == 1
+
+    # 500 server error -> 1 retry (2 attempts total)
+    with patch.object(email_service.requests, "post", return_value=MagicMock(status_code=500, text="boom")) as mp:
+        with caplog.at_level("ERROR"):
+            assert email_service.send_otp_email("a@jklu.edu.in", "111222", "verify") is False
+        assert mp.call_count == 2
+
+    assert secret_key not in caplog.text
+    assert "111222" not in caplog.text
+    assert "boom" not in caplog.text
+
+
+def test_brevo_email_timeout_retries_once(monkeypatch, caplog):
+    from unittest.mock import patch
+    import requests as req_mod
+    from backend.app.services import email_service
+
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "brevo")
+    monkeypatch.setattr(settings, "BREVO_API_KEY", "xkeysib-TIMEOUT_KEY")
+    monkeypatch.setattr(settings, "MAIL_FROM_EMAIL", "sender@example.com")
+    monkeypatch.setattr(email_service.time, "sleep", lambda _: None)
+
+    with patch.object(email_service.requests, "post", side_effect=req_mod.Timeout("timed out")) as mp:
+        with caplog.at_level("ERROR"):
+            assert email_service.send_otp_email("a@jklu.edu.in", "333444", "reset") is False
+    assert mp.call_count == 2
+    assert "xkeysib-TIMEOUT_KEY" not in caplog.text
+    assert "333444" not in caplog.text
+
+
+def test_brevo_missing_key_in_production_returns_503(monkeypatch):
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "brevo")
+    monkeypatch.setattr(settings, "BREVO_API_KEY", "")
+    monkeypatch.setattr(settings, "MAIL_FROM_EMAIL", "")
+
+    r = client.post("/api/auth/signup", json={
+        "full_name": "Prod User",
+        "email": f"prod_{int(time.time()*1000)}@jklu.edu.in",
+        "password": "Password1",
+    })
+    assert r.status_code == 503
+    assert "Email service not configured" in r.text
+
+
+def test_signup_still_returns_202_when_provider_fails(monkeypatch):
+    from unittest.mock import MagicMock, patch
+    from backend.app.services import email_service
+
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "JWT_SECRET", "test-production-jwt-secret-key-at-least-32-chars-long")
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "brevo")
+    monkeypatch.setattr(settings, "BREVO_API_KEY", "xkeysib-FAKE_KEY")
+    monkeypatch.setattr(settings, "MAIL_FROM_EMAIL", "sender@example.com")
+    monkeypatch.setattr(email_service.time, "sleep", lambda _: None)
+
+    with patch.object(email_service.requests, "post", return_value=MagicMock(status_code=502, text="down")):
+        r = client.post("/api/auth/signup", json={
+            "full_name": "Resilient User",
+            "email": f"resil_{int(time.time()*1000)}@jklu.edu.in",
+            "password": "Password1",
+        })
+    assert r.status_code == 202

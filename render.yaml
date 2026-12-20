@@ -20,16 +20,14 @@ services:
         value: jklu.edu.in
       - key: AUTH_DATABASE_URL
         sync: false
-      - key: SMTP_HOST
-        value: smtp.gmail.com
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USER
+      - key: EMAIL_PROVIDER
+        value: brevo
+      - key: BREVO_API_KEY
         sync: false
-      - key: SMTP_PASSWORD
+      - key: MAIL_FROM_EMAIL
         sync: false
-      - key: SMTP_FROM
-        sync: false
+      - key: MAIL_FROM_NAME
+        value: CricketIQ
       - key: ROBOFLOW_API_KEY
         sync: false
       - key: MAX_UPLOAD_SIZE_MB

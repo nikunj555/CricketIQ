@@ -65,11 +65,10 @@ class Settings:
         if d.strip()
     ]
     AUTH_DATABASE_URL: str = os.getenv("AUTH_DATABASE_URL", "").strip()
-    SMTP_HOST: str = os.getenv("SMTP_HOST", "").strip()
-    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
-    SMTP_USER: str = os.getenv("SMTP_USER", "").strip()
-    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "").strip()
-    SMTP_FROM: str = os.getenv("SMTP_FROM", "").strip()
+    EMAIL_PROVIDER: str = os.getenv("EMAIL_PROVIDER", "brevo").strip().lower()
+    BREVO_API_KEY: str = os.getenv("BREVO_API_KEY", "").strip()
+    MAIL_FROM_EMAIL: str = os.getenv("MAIL_FROM_EMAIL", "").strip()
+    MAIL_FROM_NAME: str = os.getenv("MAIL_FROM_NAME", "CricketIQ").strip()
     
     # Model assets
     MODEL_ASSET_PATH: Path = BASE_DIR / "app" / "models" / "assets" / "pose_landmarker_full.task"
