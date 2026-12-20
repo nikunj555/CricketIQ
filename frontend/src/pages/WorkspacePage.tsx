@@ -700,9 +700,43 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ sessionId, onSelec
     return 4;
   };
 
-  // Video URLs for Original and Annotated streams
-  const originalVideoUrl = analysis ? api.getVideoUrl(`/api/video/original/${analysis.video_filename}`) : '';
-  const annotatedVideoUrl = analysis?.annotated_video_path ? api.getVideoUrl(analysis.annotated_video_path) : '';
+  // Signed media URLs for Original and Annotated streams (refreshes automatically on error/expiry)
+  const [signedOriginalUrl, setSignedOriginalUrl] = useState<string>('');
+  const [signedAnnotatedUrl, setSignedAnnotatedUrl] = useState<string>('');
+  const [mediaRefreshTick, setMediaRefreshTick] = useState<number>(0);
+
+  const originalFileName = analysis?.video_filename || '';
+  const annotatedFileName = analysis?.annotated_video_path
+    ? analysis.annotated_video_path.split('/').pop() || ''
+    : '';
+
+  useEffect(() => {
+    let active = true;
+    if (originalFileName) {
+      api
+        .signMediaUrl('original', originalFileName)
+        .then((u) => { if (active) setSignedOriginalUrl(u); })
+        .catch(() => { if (active) setSignedOriginalUrl(''); });
+    } else {
+      setSignedOriginalUrl('');
+    }
+    if (annotatedFileName) {
+      api
+        .signMediaUrl('annotated', annotatedFileName)
+        .then((u) => { if (active) setSignedAnnotatedUrl(u); })
+        .catch(() => { if (active) setSignedAnnotatedUrl(''); });
+    } else {
+      setSignedAnnotatedUrl('');
+    }
+    return () => { active = false; };
+  }, [originalFileName, annotatedFileName, mediaRefreshTick]);
+
+  const refreshSignedMediaOnce = () => {
+    setMediaRefreshTick((t) => (t < 3 ? t + 1 : t));
+  };
+
+  const originalVideoUrl = signedOriginalUrl;
+  const annotatedVideoUrl = signedAnnotatedUrl;
   const primaryVideoSource = singleSource === 'annotated' && annotatedVideoUrl ? annotatedVideoUrl : originalVideoUrl;
 
   // Calibrated Plain-English Confidence Variables
@@ -1380,6 +1414,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ sessionId, onSelec
             <video
               ref={videoRef}
               src={primaryVideoSource}
+              onError={refreshSignedMediaOnce}
               onEnded={() => {
                 setIsPlaying(false);
                 setHasEnded(true);
@@ -1443,6 +1478,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ sessionId, onSelec
               <video
                 ref={videoRef}
                 src={originalVideoUrl}
+                onError={refreshSignedMediaOnce}
                 onEnded={() => {
                   setIsPlaying(false);
                   setHasEnded(true);
