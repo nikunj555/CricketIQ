@@ -1,9 +1,10 @@
 from pydantic import BaseModel
-from typing import Optional, List
-from fastapi import APIRouter, HTTPException
+from typing import Optional, List, Dict, Any
+from fastapi import APIRouter, Depends, HTTPException
 from backend.app.schemas.comparison import ComparisonResult, ReferenceShotMeta
 from backend.app.services.comparison_service import comparison_service
 from backend.app.repositories.session_repository import session_repo
+from backend.app.services.auth_service import get_current_user
 
 router = APIRouter(prefix="/comparison", tags=["Comparison"])
 
@@ -17,8 +18,9 @@ def list_reference_benchmarks():
     return comparison_service.list_reference_shots()
 
 @router.post("/compare", response_model=ComparisonResult)
-def compare_sessions(payload: CompareRequest):
-    query_session = session_repo.get_session(payload.session_id)
+def compare_sessions(payload: CompareRequest, current_user: Dict[str, Any] = Depends(get_current_user)):
+    uid = str(current_user["id"])
+    query_session = session_repo.get_session(payload.session_id, user_id=uid)
     if not query_session:
         raise HTTPException(status_code=404, detail=f"Query session '{payload.session_id}' not found.")
 
@@ -27,7 +29,7 @@ def compare_sessions(payload: CompareRequest):
 
     # Target session comparison (Attempt vs Attempt)
     if payload.target_session_id:
-        target_session = session_repo.get_session(payload.target_session_id)
+        target_session = session_repo.get_session(payload.target_session_id, user_id=uid)
         if not target_session:
             raise HTTPException(status_code=404, detail=f"Target session '{payload.target_session_id}' not found.")
         if target_session["status"] != "completed" or not target_session.get("result"):

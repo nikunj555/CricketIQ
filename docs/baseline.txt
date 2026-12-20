@@ -1,0 +1,11 @@
+# CricketIQ Baseline (branch: main @ 7b7536d)
+Date: 2026-12-21
+
+## Backend
+- `pytest backend/tests --collect-only -q`: 153 tests collected
+- `pytest backend/tests --ignore=backend/tests/test_detector.py --ignore=backend/tests/test_master_acceptance.py -q`:
+  132 passed, 1 warning in 195.97s (0:03:15)
+
+## Frontend
+- `npm run lint`: Found 141 warnings and 0 errors (38 files, 116 rules)
+- `npm run build`: built in 5.00s (0 errors)

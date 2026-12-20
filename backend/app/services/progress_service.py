@@ -42,12 +42,12 @@ class ProgressService:
     biomechanical progress trends without inventing data.
     """
 
-    def get_all_shots_summary(self, limit: int = 200) -> Dict[str, Any]:
+    def get_all_shots_summary(self, limit: int = 200, user_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Returns a high-level progress summary across ALL shot types.
         Groups completed sessions by shot type and computes per-shot statistics.
         """
-        sessions = session_repo.list_sessions(limit=limit)
+        sessions = session_repo.list_sessions(limit=limit, user_id=user_id)
         completed = [
             s for s in sessions
             if s.get("status") == "completed" and (s.get("summary") or s.get("result", {}).get("summary"))
@@ -109,7 +109,7 @@ class ProgressService:
             ),
         }
 
-    def get_shot_trend(self, shot_type: str, limit: int = 50) -> Dict[str, Any]:
+    def get_shot_trend(self, shot_type: str, limit: int = 50, user_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Returns detailed kinematic trend data for a specific shot type:
         - Chronological technique score line
@@ -119,11 +119,11 @@ class ProgressService:
         """
         canonical_shot = reference_service.canonicalize_shot_name(shot_type)
         shot_lower = canonical_shot.lower().strip()
-        all_sessions = session_repo.list_sessions(limit=limit, shot_type=canonical_shot)
+        all_sessions = session_repo.list_sessions(limit=limit, shot_type=canonical_shot, user_id=user_id)
         if not all_sessions and shot_type != canonical_shot:
-            all_sessions = session_repo.list_sessions(limit=limit, shot_type=shot_type)
+            all_sessions = session_repo.list_sessions(limit=limit, shot_type=shot_type, user_id=user_id)
         if not all_sessions:
-            all_sessions = session_repo.list_sessions(limit=limit * 10)
+            all_sessions = session_repo.list_sessions(limit=limit * 10, user_id=user_id)
 
         # Match sessions by shot type
         matching: List[Dict[str, Any]] = []
@@ -423,9 +423,9 @@ class ProgressService:
             ),
         }
 
-    def get_available_shot_types_with_data(self) -> List[str]:
+    def get_available_shot_types_with_data(self, user_id: Optional[str] = None) -> List[str]:
         """Returns list of shot types that have at least 1 completed session."""
-        sessions = session_repo.list_sessions(limit=500)
+        sessions = session_repo.list_sessions(limit=500, user_id=user_id)
         seen = set()
         for s in sessions:
             if s.get("status") == "completed":

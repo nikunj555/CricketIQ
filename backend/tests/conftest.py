@@ -14,15 +14,22 @@ _test_dir = tempfile.mkdtemp(prefix="cricketiq_test_db_")
 _test_db = Path(_test_dir) / "test_cricketiq.db"
 
 # Set environment variables immediately at conftest load time before any module imports
+_test_users_db = Path(_test_dir) / "test_users.db"
 os.environ["DATABASE_URL"] = str(_test_db)
 os.environ["DB_PATH"] = str(_test_db)
+os.environ["USERS_DB_PATH"] = str(_test_users_db)
+os.environ["AUTH_DATABASE_URL"] = ""
+os.environ.setdefault("ENV", "development")
 
 from backend.app.core.config import settings
 from backend.app.repositories.session_repository import session_repo
+from backend.app.repositories.user_repository import user_repo
 
-# Explicitly point settings and session_repo to the temporary database
+# Explicitly point settings and repos to the temporary databases
 settings.DB_PATH = _test_db
+settings.AUTH_DATABASE_URL = ""
 session_repo.set_db_path(_test_db)
+user_repo.set_sqlite_path(_test_users_db)
 
 
 @pytest.fixture(scope="session", autouse=True)

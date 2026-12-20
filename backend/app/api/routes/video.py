@@ -1,3 +1,4 @@
+import re
 import uuid
 import shutil
 import base64
@@ -6,11 +7,13 @@ import logging
 import cv2
 from pathlib import Path
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, UploadFile, File, Form, BackgroundTasks, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from backend.app.core.config import settings
+from backend.app.core.security import verify_media_signature
 from backend.app.schemas.analysis import VideoUploadResponse, VideoProcessingStatus, StrikerInspectionResponse, StrikerCandidate
 from backend.app.repositories.session_repository import session_repo
+from backend.app.services.auth_service import get_current_user, resolve_user_from_token_str
 from backend.app.services.video_service import video_service
 from backend.app.services.pose_service import pose_service
 from backend.app.services.detector_service import detector_service, Detection
@@ -18,6 +21,108 @@ from backend.app.services.detector_service import detector_service, Detection
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/video", tags=["Video"])
+media_router = APIRouter(prefix="/video", tags=["Video Media"])
+
+
+def _authorize_media_access(
+    kind: str,
+    filename: str,
+    request: Request,
+    exp: Optional[int],
+    uid: Optional[str],
+    sig: Optional[str],
+) -> None:
+    """Allow access only with a valid short-lived HMAC signed URL or a valid Bearer token owning the file."""
+    if exp is not None and uid is not None and sig is not None:
+        if not verify_media_signature(kind, filename, exp, uid, sig):
+            raise HTTPException(status_code=403, detail="Invalid or expired media link.")
+        return
+
+    auth_header = request.headers.get("authorization", "")
+    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+    user = resolve_user_from_token_str(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+
+    user_id = str(user["id"])
+    clean_name = Path(filename).name
+    for s in session_repo.list_sessions(limit=500, user_id=user_id):
+        if kind == "original" and s.get("original_path") and Path(s["original_path"]).name == clean_name:
+            return
+        if kind == "annotated" and (
+            (s.get("annotated_path") and Path(s["annotated_path"]).name == clean_name)
+            or f"{s.get('session_id')}_annotated.mp4" == clean_name
+        ):
+            return
+        if kind == "thumbnail" and (
+            (s.get("thumbnail_path") and Path(s["thumbnail_path"]).name == clean_name)
+            or f"{s.get('session_id')}_thumb.jpg" == clean_name
+        ):
+            return
+    raise HTTPException(status_code=404, detail="Media file not found.")
+
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MB
+
+
+def sanitize_display_name(raw_name: Optional[str]) -> str:
+    """Keep client filename only as display text: strip path separators and cap at 120 chars."""
+    name = (raw_name or "video.mp4").replace("\\", "/").split("/")[-1]
+    name = re.sub(r"[\x00-\x1f\x7f]", "", name).strip()
+    if not name:
+        return "video.mp4"
+    return name[:120]
+
+
+def validate_safe_extension(raw_name: Optional[str]) -> str:
+    ext = Path(sanitize_display_name(raw_name)).suffix.lower()
+    if ext not in settings.ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported video format '{ext}'. Allowed formats: {', '.join(sorted(settings.ALLOWED_EXTENSIONS))}"
+        )
+    return ext
+
+
+def resolve_safe_media_path(base_dir: Path, filename: str) -> Path:
+    """Validate exact filename (no glob, no traversal) and verify resolved path stays inside base_dir."""
+    if not filename or ".." in filename or "/" in filename or "\\" in filename or not _SAFE_FILENAME_RE.match(filename):
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    base_resolved = base_dir.resolve()
+    target = (base_dir / filename).resolve()
+    if not target.is_relative_to(base_resolved) or target == base_resolved:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    return target
+
+
+async def stream_upload_with_limit(upload: UploadFile, dest_path: Path, max_mb: Optional[int] = None) -> int:
+    """Stream upload in chunks, aborting with HTTP 413 and deleting partial file if limit exceeded."""
+    limit_mb = max_mb if max_mb is not None else settings.MAX_UPLOAD_SIZE_MB
+    max_bytes = limit_mb * 1024 * 1024
+    total_bytes = 0
+    try:
+        with open(dest_path, "wb") as buffer:
+            while True:
+                chunk = await upload.read(_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    buffer.close()
+                    dest_path.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds maximum allowed size of {limit_mb} MB."
+                    )
+                buffer.write(chunk)
+    except HTTPException:
+        dest_path.unlink(missing_ok=True)
+        raise
+    except (OSError, IOError) as e:
+        dest_path.unlink(missing_ok=True)
+        logger.exception(f"Failed to save uploaded video: {e}")
+        raise HTTPException(status_code=500, detail="Failed to save uploaded video to storage.")
+    return total_bytes
 
 @router.post("/inspect-strikers", response_model=StrikerInspectionResponse)
 async def inspect_strikers_endpoint(
@@ -35,11 +140,10 @@ async def inspect_strikers_endpoint(
             detail=f"Pose estimation AI engine is unavailable on the server ({pose_service.init_error or 'PoseLandmarker not loaded'}). Ensure runtime dependencies are installed."
         )
 
-    temp_id = str(uuid.uuid4())[:8]
-    temp_path = settings.UPLOADS_DIR / f"temp_inspect_{temp_id}_{file.filename}"
+    file_ext = validate_safe_extension(file.filename)
+    temp_path = settings.UPLOADS_DIR / f"temp_inspect_{uuid.uuid4().hex}{file_ext}"
     try:
-        with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        await stream_upload_with_limit(file, temp_path)
 
         # Extract frames 0, 5, 10, 15, 20 for scrubbing & preview
         cap = cv2.VideoCapture(str(temp_path))
@@ -205,8 +309,10 @@ async def upload_video(
     camera_angle: str = Form("Side View"),
     striker_track_id: Optional[str] = Form(None),
     striker_tap_coords: Optional[str] = Form(None),
-    manual_crop_box: Optional[str] = Form(None)
+    manual_crop_box: Optional[str] = Form(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
+    uid = str(current_user["id"])
     # Safely parse striker_track_id (preventing 422 if client sends 'undefined', 'null', or empty string)
     parsed_striker_track_id: Optional[int] = None
     if striker_track_id is not None:
@@ -225,25 +331,16 @@ async def upload_video(
             detail=f"Pose estimation AI engine is unavailable on the server ({pose_service.init_error or 'PoseLandmarker not loaded'}). Ensure Docker runtime with OpenGL/libGLESv2 is deployed."
         )
 
-    # Validate extension
-    file_ext = Path(file.filename).suffix.lower()
-    if file_ext not in settings.ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported video format '{file_ext}'. Allowed formats: {', '.join(sorted(settings.ALLOWED_EXTENSIONS))}"
-        )
+    # Validate extension and never use client filename in a filesystem path
+    display_name = sanitize_display_name(file.filename)
+    file_ext = validate_safe_extension(file.filename)
 
-    session_id = str(uuid.uuid4())[:8]
-    safe_filename = f"{session_id}_{file.filename.replace(' ', '_')}"
+    session_id = uuid.uuid4().hex[:8]
+    safe_filename = f"{session_id}_{uuid.uuid4().hex[:12]}{file_ext}"
     saved_path = settings.UPLOADS_DIR / safe_filename
 
-    # Stream write file to storage
-    try:
-        with open(saved_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-    except (OSError, IOError) as e:
-        logger.exception(f"Failed to save uploaded video {file.filename}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to save uploaded video to storage: {str(e)}")
+    # Stream write file to storage with size limit check
+    await stream_upload_with_limit(file, saved_path)
 
     # Initial video validation check
     val = video_service.validate_video_file(saved_path)
@@ -255,14 +352,15 @@ async def upload_video(
     try:
         session_repo.create_session(
             session_id=session_id,
-            video_filename=file.filename,
+            video_filename=display_name,
             original_path=str(saved_path),
             shot_type=shot_type,
             handedness=handedness,
             camera_angle=camera_angle,
             striker_track_id=parsed_striker_track_id,
             striker_tap_coords=striker_tap_coords,
-            manual_crop_box=manual_crop_box
+            manual_crop_box=manual_crop_box,
+            user_id=uid,
         )
     except sqlite3.Error as db_err:
         logger.exception(f"Database error registering session {session_id}: {db_err}")
@@ -274,7 +372,7 @@ async def upload_video(
 
     return VideoUploadResponse(
         session_id=session_id,
-        filename=file.filename,
+        filename=display_name,
         shot_type=shot_type,
         handedness=handedness,
         camera_angle=camera_angle,
@@ -284,8 +382,11 @@ async def upload_video(
     )
 
 @router.get("/status/{session_id}", response_model=VideoProcessingStatus)
-def get_processing_status(session_id: str):
-    session = session_repo.get_session(session_id)
+def get_processing_status(
+    session_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    session = session_repo.get_session(session_id, user_id=str(current_user["id"]))
     if not session:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
     return VideoProcessingStatus(
@@ -301,16 +402,18 @@ def get_processing_status(session_id: str):
 def select_striker_endpoint(
     session_id: str,
     track_id: int,
-    background_tasks: BackgroundTasks
+    background_tasks: BackgroundTasks,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     Overrides the striker track for an existing video session and triggers re-processing.
     """
-    session = session_repo.get_session(session_id)
+    uid = str(current_user["id"])
+    session = session_repo.get_session(session_id, user_id=uid)
     if not session:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
 
-    session_repo.update_striker_track_id(session_id, track_id)
+    session_repo.update_striker_track_id(session_id, track_id, user_id=uid)
     background_tasks.add_task(video_service.process_video_session, session_id)
     return {
         "session_id": session_id,
@@ -318,48 +421,54 @@ def select_striker_endpoint(
         "message": f"Striker track locked to #{track_id}. Re-processing video session..."
     }
 
-@router.get("/original/{filename}")
-def get_original_video(filename: str):
-    path = settings.UPLOADS_DIR / filename
-    if not path.exists():
-        matches = list(settings.UPLOADS_DIR.glob(f"*{filename}"))
-        if matches:
-            path = matches[0]
-        elif filename.startswith("live_") or "live_practice" in filename:
-            # Fallback to available sample video so player displays replay smoothly
-            sample_candidates = list(settings.UPLOADS_DIR.glob("sample_*.mp4"))
-            if sample_candidates:
-                path = sample_candidates[0]
-            else:
-                raise HTTPException(status_code=404, detail="Original video not found.")
-        else:
-            raise HTTPException(status_code=404, detail="Original video not found.")
+@media_router.get("/original/{filename}")
+def get_original_video(
+    filename: str,
+    request: Request,
+    exp: Optional[int] = Query(default=None),
+    uid: Optional[str] = Query(default=None),
+    sig: Optional[str] = Query(default=None),
+):
+    _authorize_media_access("original", filename, request, exp, uid, sig)
+    path = resolve_safe_media_path(settings.UPLOADS_DIR, filename)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Original video not found or expired.")
     return FileResponse(
         str(path),
         media_type="video/mp4",
         headers={"Accept-Ranges": "bytes"}
     )
 
-@router.get("/annotated/{filename}")
-def get_annotated_video(filename: str):
-    path = settings.ANNOTATED_DIR / filename
-    if not path.exists():
-        matches = list(settings.ANNOTATED_DIR.glob(f"*{filename}"))
-        if matches:
-            path = matches[0]
-        else:
-            raise HTTPException(status_code=404, detail="Annotated video not found.")
+@media_router.get("/annotated/{filename}")
+def get_annotated_video(
+    filename: str,
+    request: Request,
+    exp: Optional[int] = Query(default=None),
+    uid: Optional[str] = Query(default=None),
+    sig: Optional[str] = Query(default=None),
+):
+    _authorize_media_access("annotated", filename, request, exp, uid, sig)
+    path = resolve_safe_media_path(settings.ANNOTATED_DIR, filename)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Annotated video not found or expired.")
     return FileResponse(
         str(path),
         media_type="video/mp4",
         headers={"Accept-Ranges": "bytes"}
     )
 
-@router.get("/thumbnail/{filename}")
-def get_thumbnail(filename: str):
-    path = settings.THUMBNAILS_DIR / filename
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Thumbnail not found.")
+@media_router.get("/thumbnail/{filename}")
+def get_thumbnail(
+    filename: str,
+    request: Request,
+    exp: Optional[int] = Query(default=None),
+    uid: Optional[str] = Query(default=None),
+    sig: Optional[str] = Query(default=None),
+):
+    _authorize_media_access("thumbnail", filename, request, exp, uid, sig)
+    path = resolve_safe_media_path(settings.THUMBNAILS_DIR, filename)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Thumbnail not found or expired.")
     return FileResponse(str(path), media_type="image/jpeg")
 
 @router.post("/debug")
@@ -367,25 +476,30 @@ async def debug_video_endpoint(
     file: UploadFile = File(...)
 ):
     """
-    Diagnostic debug endpoint reporting frames read, frame size, rotation metadata applied,
-    person boxes found per sampled frame, pose estimation results per frame, and failing stage.
+    Diagnostic debug endpoint (disabled in production unless ENABLE_DEBUG_ENDPOINTS=true).
     """
-    temp_id = str(uuid.uuid4())[:8]
-    temp_path = settings.UPLOADS_DIR / f"temp_debug_{temp_id}_{file.filename}"
+    if not settings.ENABLE_DEBUG_ENDPOINTS:
+        raise HTTPException(status_code=404, detail="Not Found")
+    file_ext = validate_safe_extension(file.filename)
+    temp_path = settings.UPLOADS_DIR / f"temp_debug_{uuid.uuid4().hex}{file_ext}"
     try:
-        with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        await stream_upload_with_limit(file, temp_path)
         report = video_service.debug_video_pipeline(temp_path)
         return report
     finally:
         temp_path.unlink(missing_ok=True)
 
 @router.get("/debug/{session_id}")
-async def debug_session_endpoint(session_id: str):
+async def debug_session_endpoint(
+    session_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """
-    Diagnostic debug endpoint for an existing session by ID.
+    Diagnostic debug endpoint for an existing session (disabled unless ENABLE_DEBUG_ENDPOINTS=true).
     """
-    session = session_repo.get_session(session_id)
+    if not settings.ENABLE_DEBUG_ENDPOINTS:
+        raise HTTPException(status_code=404, detail="Not Found")
+    session = session_repo.get_session(session_id, user_id=str(current_user["id"]))
     if not session:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
     orig_path = Path(session.get("original_path", ""))

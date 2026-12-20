@@ -56,21 +56,21 @@ class LiveAttemptFeedback(BaseModel):
     created_at: str
 
 class LiveFrameRequest(BaseModel):
-    image_base64: str
+    image_base64: str = Field(..., max_length=2_000_000)
     timestamp_ms: float
     handedness: str = "Right"
     shot_hint: Optional[str] = "Cover Drive"
-    session_id: Optional[str] = None
+    session_id: Optional[str] = Field(default=None, max_length=128)
     manual_trigger: Optional[str] = None  # "start", "finish", null
 
 class LiveAttemptPayload(BaseModel):
-    session_id: str
+    session_id: str = Field(..., max_length=128)
     attempt_index: int
     shot_type: str = "Cover Drive"
     handedness: str = "Right"
     camera_angle: str = "Side View"
-    frames: List[FrameMetric]
-    video_base64: Optional[str] = None  # Optional client-recorded webm/mp4 clip
+    frames: List[FrameMetric] = Field(default_factory=list, max_length=300)
+    video_base64: Optional[str] = Field(default=None, max_length=15_000_000)  # Optional client-recorded webm/mp4 clip
     recorded_duration_sec: float = 0.0
 
 class LiveSessionSummary(BaseModel):

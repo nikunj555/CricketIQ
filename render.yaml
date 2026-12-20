@@ -8,10 +8,36 @@ services:
     dockerContext: .
     healthCheckPath: /api/health
     envVars:
+      - key: ENV
+        value: production
       - key: CORS_ORIGINS
-        value: "*"
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_EXPIRE_HOURS
+        value: "12"
+      - key: JKLU_EMAIL_DOMAINS
+        value: jklu.edu.in
+      - key: AUTH_DATABASE_URL
+        sync: false
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: ROBOFLOW_API_KEY
+        sync: false
       - key: MAX_UPLOAD_SIZE_MB
         value: "100"
+      - key: MEDIA_RETENTION_HOURS
+        value: "24"
+      - key: ENABLE_DEBUG_ENDPOINTS
+        value: "false"
       - key: WEB_CONCURRENCY
         value: "1"
       - key: MALLOC_ARENA_MAX

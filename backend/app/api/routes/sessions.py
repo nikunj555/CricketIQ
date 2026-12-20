@@ -1,11 +1,12 @@
 from pathlib import Path
 import logging
-from fastapi import APIRouter, HTTPException, Query
-from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Optional, Dict, Any
 from pydantic import BaseModel
 from backend.app.schemas.sessions import SessionListResponse, SessionListItem
 from backend.app.repositories.session_repository import session_repo
 from backend.app.core.config import settings
+from backend.app.services.auth_service import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -18,9 +19,11 @@ class ConfirmShotRequest(BaseModel):
 def list_sessions(
     limit: int = Query(50, ge=1, le=100),
     shot_type: Optional[str] = Query(None, description="Filter by shot type"),
-    category: Optional[str] = Query(None, description="Filter by shot category")
+    category: Optional[str] = Query(None, description="Filter by shot category"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    raw_list = session_repo.list_sessions(limit=limit, shot_type=shot_type, category=category)
+    uid = str(current_user["id"])
+    raw_list = session_repo.list_sessions(limit=limit, shot_type=shot_type, category=category, user_id=uid)
     items = []
     shot_counts = {}
     category_counts = {}
@@ -57,16 +60,20 @@ def list_sessions(
     )
 
 @router.get("/{session_id}")
-def get_session_detail(session_id: str):
-    s = session_repo.get_session(session_id)
+def get_session_detail(session_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+    s = session_repo.get_session(session_id, user_id=str(current_user["id"]))
     if not s:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
     return s
 
 @router.post("/{session_id}/confirm-shot")
-def confirm_session_shot(session_id: str, payload: ConfirmShotRequest):
+def confirm_session_shot(
+    session_id: str,
+    payload: ConfirmShotRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """Allows user to confirm or manually change the detected batting shot type."""
-    updated = session_repo.confirm_shot_type(session_id, payload.confirmed_shot_type)
+    updated = session_repo.confirm_shot_type(session_id, payload.confirmed_shot_type, user_id=str(current_user["id"]))
     if not updated:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
     return {
@@ -76,8 +83,9 @@ def confirm_session_shot(session_id: str, payload: ConfirmShotRequest):
     }
 
 @router.delete("/{session_id}")
-def delete_session(session_id: str):
-    s = session_repo.get_session(session_id)
+def delete_session(session_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+    uid = str(current_user["id"])
+    s = session_repo.get_session(session_id, user_id=uid)
     if not s:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
 
@@ -93,5 +101,5 @@ def delete_session(session_id: str):
     thumb_file = settings.THUMBNAILS_DIR / f"{session_id}_thumb.jpg"
     thumb_file.unlink(missing_ok=True)
 
-    success = session_repo.delete_session(session_id)
+    success = session_repo.delete_session(session_id, user_id=uid)
     return {"session_id": session_id, "deleted": success, "message": "Session and media files deleted."}

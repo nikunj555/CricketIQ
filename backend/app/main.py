@@ -16,13 +16,14 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 from backend.app.core.linux_gl_shim import preload_linux_gl_libraries
 preload_linux_gl_libraries()
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from backend.app.core.config import settings
-from backend.app.api.routes import health, video, analysis, comparison, sessions, evaluation, live, shots, reference, progress
+from backend.app.api.routes import auth, media, health, video, analysis, comparison, sessions, evaluation, live, shots, reference, progress
+from backend.app.services.auth_service import get_current_user
 
 logging.basicConfig(
     level=logging.INFO,
@@ -63,13 +64,67 @@ def _recover_stale_jobs(session_repo):
     except Exception as e:
         logger.warning(f"Could not recover stale jobs: {e}")
 
+def _sweep_temp_and_expired_media():
+    """Delete leftover temp_* files older than 1 hour and media older than MEDIA_RETENTION_HOURS."""
+    import time
+    now = time.time()
+    temp_cutoff = now - 3600.0
+    retention_cutoff = now - (settings.MEDIA_RETENTION_HOURS * 3600.0)
+    removed_temp = 0
+    removed_expired = 0
+
+    for d in (settings.UPLOADS_DIR, settings.ANNOTATED_DIR, settings.THUMBNAILS_DIR):
+        if not d.exists():
+            continue
+        for f in d.iterdir():
+            if not f.is_file() or f.name == ".gitkeep" or f.name.startswith("sample_"):
+                continue
+            try:
+                mtime = f.stat().st_mtime
+                if f.name.startswith("temp_") and mtime < temp_cutoff:
+                    f.unlink(missing_ok=True)
+                    removed_temp += 1
+                elif settings.MEDIA_RETENTION_HOURS > 0 and mtime < retention_cutoff:
+                    f.unlink(missing_ok=True)
+                    removed_expired += 1
+            except OSError:
+                pass
+    if removed_temp or removed_expired:
+        logger.info(f"Media sweep: removed {removed_temp} stale temp file(s), {removed_expired} expired media file(s).")
+
+
+def _compute_shot_calibration_counts() -> tuple[int, int]:
+    """Compute real calibrated vs baseline-guidance shot counts from labelled fixtures."""
+    try:
+        from backend.app.data.shot_catalogue import SHOT_CATALOGUE
+        total = len(SHOT_CATALOGUE)
+        calibrated = 0
+        labeled_dir = settings.LABELED_FIXTURES_DIR
+        if labeled_dir.exists():
+            for d in labeled_dir.iterdir():
+                if d.is_dir() and len(list(d.glob("*.mp4"))) >= settings.MIN_CLIPS_FOR_SUPPORTED_SHOT:
+                    calibrated += 1
+        return calibrated, max(0, total - calibrated)
+    except Exception:
+        return 0, 25
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure storage subdirectories exist
+    # Ensure storage & data subdirectories exist
     settings.STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     settings.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     settings.ANNOTATED_DIR.mkdir(parents=True, exist_ok=True)
     settings.THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
+    settings.PUBLIC_DIR.mkdir(parents=True, exist_ok=True)
+    settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    # S9 & R4: Sweep stale temp_* files and expired media on startup
+    _sweep_temp_and_expired_media()
+
+    # Validate JWT_SECRET in production
+    from backend.app.core.security import ensure_jwt_secret
+    ensure_jwt_secret()
 
     pose_hash = _get_file_sha256(settings.MODEL_ASSET_PATH)
     hand_hash = _get_file_sha256(settings.HAND_MODEL_PATH)
@@ -80,12 +135,23 @@ async def lifespan(app: FastAPI):
     session_count = 0
     try:
         from backend.app.repositories.session_repository import session_repo
+        # One-time cleanup of legacy unauthenticated rows (user_id IS NULL) after backing up DB
+        unowned_cnt = session_repo.count_unowned_sessions()
+        if unowned_cnt > 0 and settings.DB_PATH.exists():
+            import shutil
+            from datetime import datetime
+            ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+            backup_path = settings.DB_PATH.with_name(f"{settings.DB_PATH.stem}_backup_before_auth_{ts}.db")
+            shutil.copy2(settings.DB_PATH, backup_path)
+            removed = session_repo.delete_legacy_unowned_sessions()
+            logger.info(f"Backed up DB to {backup_path.name} and removed {removed} legacy unowned session(s).")
         session_count = len(session_repo.list_sessions(limit=1000))
         # PART 1.5: Recover stale jobs stuck in "processing" from a prior crash/restart
         _recover_stale_jobs(session_repo)
     except sqlite3.Error as db_err:
         logger.warning(f"Could not read session count on startup: {db_err}")
 
+    calibrated_cnt, baseline_cnt = _compute_shot_calibration_counts()
     frontend_dist = settings.BASE_DIR.parent / "frontend" / "dist"
     single_port_mode = "Single-Port SPA Mounted" if frontend_dist.exists() else "API Mode Only"
 
@@ -94,12 +160,13 @@ async def lifespan(app: FastAPI):
 |                    CricketIQ Biomechanics Engine                       |
 +========================================================================+
 | Python Version       : {sys.version.split()[0]} ({sys.platform})
+| Environment          : {settings.ENV}
 | API Prefix           : {settings.API_PREFIX}
 | SQLite Database      : {db_status} ({settings.DB_PATH.name}) [{session_count} sessions]
 | Pose Landmarker      : SHA256: {pose_hash}
 | Hand Landmarker      : SHA256: {hand_hash}
 | Phase BiLSTM         : SHA256: {phase_hash}
-| Calibrated Shots     : 25 Master Reference Profiles
+| Shots                : Calibrated: {calibrated_cnt} · Baseline guidance: {baseline_cnt}
 | Storage Base Dir     : {settings.STORAGE_DIR}
 | Web Frontend         : {single_port_mode}
 +========================================================================+
@@ -146,36 +213,43 @@ app = FastAPI(
 # Gzip compression for large telemetry and landmark payloads
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
-# Enable CORS for frontend development
+# Enable CORS (strict allow_origins without wildcard credentials)
+_cors_origins = [o for o in settings.CORS_ORIGINS if o != "*"]
+if not _cors_origins:
+    _cors_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
-# Include API routes (both under /api and root alias for universal client compatibility)
+# Public API routes
 app.include_router(health.router, prefix=settings.API_PREFIX)
 app.include_router(health.router, include_in_schema=False)
-app.include_router(video.router, prefix=settings.API_PREFIX)
-app.include_router(video.router, include_in_schema=False)
-app.include_router(analysis.router, prefix=settings.API_PREFIX)
-app.include_router(analysis.router, include_in_schema=False)
-app.include_router(comparison.router, prefix=settings.API_PREFIX)
-app.include_router(sessions.router, prefix=settings.API_PREFIX)
-app.include_router(evaluation.router, prefix=settings.API_PREFIX)
-app.include_router(live.router, prefix=settings.API_PREFIX)
-app.include_router(shots.router, prefix=settings.API_PREFIX)
-app.include_router(shots.router, include_in_schema=False)
-app.include_router(reference.router, prefix=settings.API_PREFIX)
-app.include_router(progress.router, prefix=settings.API_PREFIX)
+app.include_router(auth.router, prefix=settings.API_PREFIX)
 
-# Static media mounts for streaming
-if settings.THUMBNAILS_DIR.exists():
-    app.mount("/thumbnails", StaticFiles(directory=settings.THUMBNAILS_DIR), name="thumbnails")
-if settings.STORAGE_DIR.exists():
-    app.mount("/videos", StaticFiles(directory=settings.STORAGE_DIR), name="videos")
+# Media endpoints accept short-lived HMAC signed URLs or Bearer tokens (verified inside handlers)
+app.include_router(video.media_router, prefix=settings.API_PREFIX)
+
+# Protected API routes (auth required via Bearer JWT)
+_auth_deps = [Depends(get_current_user)]
+app.include_router(media.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+app.include_router(video.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+app.include_router(analysis.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+app.include_router(comparison.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+app.include_router(sessions.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+app.include_router(evaluation.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+# live.router has a WebSocket route that handles ?token= auth itself; HTTP routes use Depends(get_current_user)
+app.include_router(live.router, prefix=settings.API_PREFIX)
+app.include_router(shots.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+app.include_router(reference.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+app.include_router(progress.router, prefix=settings.API_PREFIX, dependencies=_auth_deps)
+
+# Public static media only (never mount STORAGE_DIR which may contain private uploads or DB files!)
+if settings.PUBLIC_DIR.exists():
+    app.mount("/public", StaticFiles(directory=settings.PUBLIC_DIR), name="public")
 
 FRONTEND_DIST = settings.BASE_DIR.parent / "frontend" / "dist"
 
