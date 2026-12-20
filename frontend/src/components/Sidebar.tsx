@@ -17,10 +17,14 @@ import {
   X,
   Radio,
   Sparkles,
+  LogOut,
+  Settings,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { api } from '../services/api';
 import { NavTab } from '../types/cricket';
+import { useAuth } from '../context/AuthContext';
+import { AccountSettingsModal } from './auth/AccountSettingsModal';
 
 export type { NavTab };
 
@@ -93,6 +97,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Poll /api/health with backoff to gracefully absorb server cold starts on Render free tier
   const firstFailureTimeRef = useRef<number | null>(null);
+  const { user, signOut } = useAuth();
+  const [isAccountOpen, setIsAccountOpen] = useState(false);
   const consecutiveFailuresRef = useRef<number>(0);
   const isCheckingRef = useRef<boolean>(false);
 
@@ -297,6 +303,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* 4. Bottom Utilities Section */}
       <div className="shrink-0 border-t border-[#303438] p-2 space-y-2 bg-[#08090A]">
+        {/* Signed-in User Account Controls */}
+        {user && (
+          <div className={`rounded-lg bg-[#111315] border border-[#303438] ${collapsed ? 'p-1.5 flex flex-col items-center gap-1.5' : 'px-2.5 py-2 space-y-2'}`}>
+            {!collapsed && (
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#F5F5F5] truncate">{user.full_name}</div>
+                <div className="text-[10px] font-mono text-[#A5A9AD] truncate">{user.email}</div>
+              </div>
+            )}
+            <div className={`flex ${collapsed ? 'flex-col gap-1' : 'items-center gap-1.5'}`}>
+              <button
+                type="button"
+                onClick={() => setIsAccountOpen(true)}
+                title="Account settings"
+                className={`${collapsed ? 'w-7 h-7' : 'flex-1 h-7 px-2'} rounded-md bg-[#181B1D] hover:bg-[#22262A] text-[#D1D5DB] text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer`}
+              >
+                <Settings className="w-3 h-3" />
+                {!collapsed && <span>Account</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => signOut()}
+                title="Sign out"
+                className={`${collapsed ? 'w-7 h-7' : 'flex-1 h-7 px-2'} rounded-md bg-[#181B1D] hover:bg-rose-500/20 hover:text-rose-300 text-[#A5A9AD] text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer`}
+              >
+                <LogOut className="w-3 h-3" />
+                {!collapsed && <span>Sign out</span>}
+              </button>
+            </div>
+          </div>
+        )}
+        <AccountSettingsModal isOpen={isAccountOpen} onClose={() => setIsAccountOpen(false)} />
+
         {/* About CricketIQ */}
         <div className="relative group">
           <button

@@ -5,6 +5,8 @@ import { BrandLogo } from './components/BrandLogo';
 import { Menu, Sparkles, Command } from 'lucide-react';
 import { api } from './services/api';
 import { MotionProvider } from './context/MotionContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthPage } from './pages/AuthPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SystemHealthBanner } from './components/SystemHealthBanner';
 
@@ -42,7 +44,7 @@ function PageSkeleton() {
   );
 }
 
-export function App() {
+function ProtectedAppShell() {
   // Mode A: Live Batting Coach is the primary default experience
   const [currentTab, setCurrentTab] = useState<NavTab>('live');
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -283,6 +285,30 @@ export function App() {
         </div>
       </div>
     </MotionProvider>
+  );
+}
+
+function ProtectedApp() {
+  const { user, isLoading } = useAuth();
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#050505] flex flex-col items-center justify-center gap-3">
+        <div className="w-10 h-10 rounded-2xl border-2 border-[#7FEA35]/30 border-t-[#7FEA35] animate-spin" />
+        <p className="text-xs font-mono text-[#A5A9AD]">Checking your JKLU session...</p>
+      </div>
+    );
+  }
+  if (!user) {
+    return <AuthPage />;
+  }
+  return <ProtectedAppShell />;
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <ProtectedApp />
+    </AuthProvider>
   );
 }
 
