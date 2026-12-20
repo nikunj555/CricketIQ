@@ -58,6 +58,11 @@ def health_check():
         "ready": ready,
         "is_analyzing": job_running,
         "job_running": job_running,
+        "limits": {
+            "max_mb": settings.MAX_UPLOAD_SIZE_MB,
+            "min_sec": settings.MIN_VIDEO_DURATION_SEC,
+            "max_sec": settings.MAX_VIDEO_DURATION_SEC,
+        },
         "models": {
             "pose": {"loaded": pose_loaded, "loading": pose_loading, "error": pose_error},
             "pose_estimator": {"loaded": pose_loaded, "loading": pose_loading, "error": pose_error},

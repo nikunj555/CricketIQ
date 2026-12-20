@@ -163,6 +163,9 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onSelectTab }) => {
         <p className="text-[11px] text-[#A5A9AD] leading-relaxed">
           CricketIQ does not diagnose physical or musculoskeletal injuries, guarantee match performance outcomes, or replace the expertise of certified human cricket coaches. Always warm up thoroughly before practice and train within your physical limits.
         </p>
+        <p className="text-[11px] text-[#A5A9AD] leading-relaxed border-t border-[#24282C] pt-2.5">
+          <strong>Technical note:</strong> BiLSTM is a trained benchmark model evaluated on synthetic sequences; live phase detection uses the kinematic detector.
+        </p>
       </div>
     </div>
   );
