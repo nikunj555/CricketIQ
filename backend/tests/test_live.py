@@ -7,6 +7,8 @@ from backend.app.main import app
 from backend.app.services.live_coach_service import live_coach_service
 
 client = TestClient(app)
+from backend.tests.conftest import make_test_auth_headers
+client.headers.update(make_test_auth_headers())
 
 def make_dummy_frame_b64(width=320, height=240):
     img = np.zeros((height, width, 3), dtype=np.uint8)

@@ -6,12 +6,8 @@
       "destination": "https://cricketiq-v17s.onrender.com/api/:path*"
     },
     {
-      "source": "/videos/:path*",
-      "destination": "https://cricketiq-v17s.onrender.com/videos/:path*"
-    },
-    {
-      "source": "/thumbnails/:path*",
-      "destination": "https://cricketiq-v17s.onrender.com/thumbnails/:path*"
+      "source": "/public/:path*",
+      "destination": "https://cricketiq-v17s.onrender.com/public/:path*"
     },
     {
       "source": "/(.*)",

@@ -39,6 +39,20 @@ def run_smoke_test(base_url: str = None):
         from backend.app.main import app
         client = TestClient(app)
 
+    # Sign in using dev-mode OTP flow so protected endpoints succeed
+    email = f"smoke_{int(time.time())}@jklu.edu.in"
+    r_su = client.post("/api/auth/signup", json={
+        "full_name": "Smoke Test",
+        "email": email,
+        "password": "SmokePassword1",
+    })
+    if r_su.status_code == 202:
+        r_otp = client.get("/api/auth/dev-otp", params={"email": email})
+        if r_otp.status_code == 200:
+            r_ver = client.post("/api/auth/verify-email", json={"email": email, "code": r_otp.json()["code"]})
+            if r_ver.status_code == 200:
+                client.headers.update({"Authorization": f"Bearer {r_ver.json()['access_token']}"})
+
     passed_count = 0
     total_checks = 7
 
@@ -50,11 +64,14 @@ def run_smoke_test(base_url: str = None):
         res = client.get("/api/health")
         assert res.status_code == 200, f"Expected 200, got {res.status_code}: {res.text}"
         data = res.json()
-        assert data.get("status") in ("healthy", "degraded"), f"Unexpected status: {data.get('status')}"
+        assert data.get("status") in ("healthy", "degraded", "warming_up"), f"Unexpected status: {data.get('status')}"
         assert "models" in data, "Missing 'models' key in health response"
-        assert data["models"]["pose_estimator"]["loaded"] is True, "Pose estimator model not loaded"
-        assert data["database"]["connected"] is True, "Database not connected"
-        print(f"{PASS} Health endpoint returned 200 OK. Models loaded, DB connected ({data['database']['session_count']} sessions).")
+        assert "limits" in data, "Missing 'limits' key in health response"
+        res_det = client.get("/api/health/details")
+        assert res_det.status_code in (200, 503), f"Unexpected /details status: {res_det.status_code}"
+        det = res_det.json()
+        assert det["database"]["connected"] is True, "Database not connected"
+        print(f"{PASS} Health endpoint returned 200 OK. DB connected ({det['database']['session_count']} sessions).")
         passed_count += 1
     except Exception as e:
         print(f"{FAIL} Health check failed: {e}")

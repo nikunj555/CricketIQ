@@ -8,6 +8,8 @@ from backend.app.services.learning_video_service import learning_video_service
 from backend.app.schemas.analysis import AnalysisResult
 
 client = TestClient(app)
+from backend.tests.conftest import make_test_auth_headers
+client.headers.update(make_test_auth_headers())
 
 def test_learning_videos_file_exists():
     path = Path(__file__).resolve().parent.parent / "app" / "data" / "shot_videos.json"

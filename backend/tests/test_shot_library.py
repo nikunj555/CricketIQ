@@ -9,6 +9,8 @@ from backend.app.data.shot_catalogue import (
 )
 
 client = TestClient(app)
+from backend.tests.conftest import make_test_auth_headers
+client.headers.update(make_test_auth_headers())
 
 def test_shot_catalogue_completeness():
     # Exactly 25 named shots across the 7 recognized categories as defined in specification

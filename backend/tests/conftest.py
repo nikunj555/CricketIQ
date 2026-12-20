@@ -53,3 +53,42 @@ def isolated_test_database():
         shutil.rmtree(_test_dir, ignore_errors=True)
     except Exception:
         pass
+
+
+def make_test_auth_headers(email: str = "suite@jklu.edu.in", name: str = "Test Suite Batter") -> dict:
+    """Create (or reuse) a verified test user directly via UserRepository and return Bearer headers."""
+    from backend.app.core.security import create_access_token, hash_password
+    norm = email.strip().lower()
+    user = user_repo.get_user_by_email(norm)
+    if not user:
+        user = user_repo.create_user(
+            email=norm,
+            full_name=name,
+            password_hash=hash_password("TestPass123"),
+            roll_no="2023BTECH999",
+        )
+        user_repo.mark_verified(norm)
+        user = user_repo.get_user_by_email(norm)
+    elif not user.get("is_verified"):
+        user_repo.mark_verified(norm)
+        user = user_repo.get_user_by_email(norm)
+    token = create_access_token(
+        user_id=str(user["id"]),
+        email=str(user["email"]),
+        token_version=int(user.get("token_version") or 0),
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(scope="session")
+def auth_headers() -> dict:
+    return make_test_auth_headers()
+
+
+@pytest.fixture(scope="session")
+def auth_client(auth_headers):
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+    c = TestClient(app)
+    c.headers.update(auth_headers)
+    return c

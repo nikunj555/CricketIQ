@@ -8,6 +8,8 @@ from backend.app.services.comparison_service import comparison_service
 from backend.app.repositories.session_repository import session_repo
 
 client = TestClient(app)
+from backend.tests.conftest import make_test_auth_headers
+client.headers.update(make_test_auth_headers())
 
 def test_a_shot_preview_mapping():
     """
@@ -167,11 +169,19 @@ def test_d_shot_classification_and_manual_confirmation():
     assert "rationale" in result
     assert result["predicted_shot"] in ["Pull Shot", "Hook Shot", "Back-foot Punch"]
 
-    # Test confirmation endpoint on a session
-    sessions = session_repo.list_sessions(limit=1)
+    # Test confirmation endpoint on a session owned by the test user
+    from backend.app.repositories.user_repository import user_repo
+    test_user = user_repo.get_user_by_email("suite@jklu.edu.in")
+    test_uid = str(test_user["id"]) if test_user else None
+    sessions = session_repo.list_sessions(limit=1, user_id=test_uid)
     if not sessions:
-        session_repo.create_session("test_p10_confirm_sess", video_filename="user_cover_drive.mp4", shot_type="Cover Drive")
-        sessions = session_repo.list_sessions(limit=1)
+        session_repo.create_session(
+            "test_p10_confirm_sess",
+            video_filename="user_cover_drive.mp4",
+            shot_type="Cover Drive",
+            user_id=test_uid,
+        )
+        sessions = session_repo.list_sessions(limit=1, user_id=test_uid)
     if sessions:
         target_id = sessions[0]["session_id"]
         res = client.post(f"/api/sessions/{target_id}/confirm-shot", json={
