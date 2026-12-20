@@ -27,10 +27,12 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: 'npm run preview',
-    url: 'http://127.0.0.1:5173',
-    reuseExistingServer: true,
-    timeout: 30000,
-  },
+  webServer: process.env.BASE_URL
+    ? undefined
+    : {
+        command: 'npm run preview',
+        url: 'http://127.0.0.1:5173',
+        reuseExistingServer: true,
+        timeout: 30000,
+      },
 });

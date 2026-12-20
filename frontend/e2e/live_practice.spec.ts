@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { signInTestUser } from './helpers/auth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,6 +14,10 @@ test.describe('CricketIQ E2E Visual Verification with Mock Camera', () => {
     if (!fs.existsSync(screenshotsDir)) {
       fs.mkdirSync(screenshotsDir, { recursive: true });
     }
+  });
+
+  test.beforeEach(async ({ page, request, baseURL }) => {
+    await signInTestUser(page, request, baseURL || 'http://127.0.0.1:8000');
   });
 
   test('captures Live Practice page with synthetic webcam stream', async ({ page }) => {
