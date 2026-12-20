@@ -1,16 +1,11 @@
 import React from 'react';
 import {
   Video,
-  Activity,
-  Layers,
-  TrendingUp,
   CheckCircle2,
   ShieldAlert,
   Camera,
   Target,
   Sparkles,
-  Compass,
-  ArrowRight
 } from 'lucide-react';
 import { NavTab } from '../types/cricket';
 

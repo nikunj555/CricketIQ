@@ -9,7 +9,7 @@ import { useAuth } from '../context/AuthContext';
 function isValidJkluEmail(raw: string): boolean {
   const cleaned = raw.trim().toLowerCase();
   if (!cleaned || /\s/.test(cleaned)) return false;
-  if (/[^\x00-\x7F]/.test(cleaned)) return false;
+  if ([...cleaned].some((ch) => ch.charCodeAt(0) > 127)) return false;
   const parts = cleaned.split('@');
   if (parts.length !== 2) return false;
   return Boolean(parts[0]) && parts[1] === 'jklu.edu.in';
