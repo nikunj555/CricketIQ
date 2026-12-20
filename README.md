@@ -438,10 +438,32 @@ Render free tier containers spin down after 15 minutes of inactivity. When a req
    - The upload button disables while `ready: false` and enables automatically as soon as `ready: true`.
 
 ### C. Vercel Frontend Deployment
-Deploy the `frontend/` directory to Vercel with single-click rewrites configured in `vercel.json`:
+Deploy the `frontend/` directory to Vercel (Root Directory = `frontend`) with rewrites configured in `frontend/vercel.json`:
 - `/api/:path*` ➔ `https://cricketiq-v17s.onrender.com/api/:path*`
-- `/videos/:path*` ➔ `https://cricketiq-v17s.onrender.com/videos/:path*`
-- `/thumbnails/:path*` ➔ `https://cricketiq-v17s.onrender.com/thumbnails/:path*`
+- `/public/:path*` ➔ `https://cricketiq-v17s.onrender.com/public/:path*`
+
+Private user uploads, annotated videos, and thumbnails are **never** publicly mounted; they are served exclusively through short-lived HMAC-signed URLs from `GET /api/media/sign`.
+
+### D. JKLU-Only Authentication & Brevo HTTPS Email (Render Free Tier)
+Only verified `@jklu.edu.in` accounts can access the app. Because Render free web services **block outbound SMTP ports 25, 465, and 587**, OTP emails are sent over HTTPS (port 443) via the **Brevo transactional email API**.
+
+| Variable | Description | Default / Example |
+|---|---|---|
+| `ENV` | Runtime environment (`development` or `production`) | `production` |
+| `JWT_SECRET` | HS256 signing secret (required, >= 32 chars in production) | set in Render dashboard |
+| `JWT_EXPIRE_HOURS` | Access token lifetime in hours | `12` |
+| `JKLU_EMAIL_DOMAINS` | Comma-separated allowed email domains (exact match) | `jklu.edu.in` |
+| `AUTH_DATABASE_URL` | External Postgres URL for persistent users & OTPs (Neon free tier) | set in Render dashboard |
+| `EMAIL_PROVIDER` | Transactional HTTPS email provider | `brevo` |
+| `BREVO_API_KEY` | Brevo API key (**NEVER** commit to Git) | set in Render dashboard |
+| `MAIL_FROM_EMAIL` | Verified sender address in Brevo | `your-verified-sender@example.com` |
+| `MAIL_FROM_NAME` | Sender display name | `CricketIQ` |
+| `CORS_ORIGINS` | Exact allowed frontend origin(s) (never `*` with auth) | `https://<your-vercel-app>.vercel.app` |
+| `MAX_UPLOAD_SIZE_MB` | Streaming upload size limit (HTTP 413 if exceeded) | `100` |
+| `MEDIA_RETENTION_HOURS` | Auto-delete user media files older than N hours | `24` |
+| `ENABLE_DEBUG_ENDPOINTS` | Gate `/api/video/debug*` (keep `false` in production) | `false` |
+
+**Real upload limits:** clip duration `0.8–30.0 s`, max file size from `GET /api/health` (`100 MB`), below `15 fps` shows a warning (not a rejection). Session history lives in local SQLite on Render's ephemeral disk and **may reset when the free server restarts**; user accounts persist in `AUTH_DATABASE_URL`.
 
 ### D. Roboflow RF-DETR Striker Isolation Setup (Render Configuration)
 CricketIQ integrates a hosted Roboflow RF-DETR object-detection model (`cricketiq-1-rfdetr-small-t1`) trained to detect `batter`, `bowler`, `non_striker`, `bat`, `ball`, and `stumps` so **only the active striker is analysed**.
