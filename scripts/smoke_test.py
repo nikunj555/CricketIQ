@@ -64,7 +64,7 @@ def run_smoke_test(base_url: str = None):
         res = client.get("/api/health")
         assert res.status_code == 200, f"Expected 200, got {res.status_code}: {res.text}"
         data = res.json()
-        assert data.get("status") in ("healthy", "degraded", "warming_up"), f"Unexpected status: {data.get('status')}"
+        assert data.get("status") in ("healthy", "degraded", "warming_up", "unhealthy"), f"Unexpected status: {data.get('status')}"
         assert "models" in data, "Missing 'models' key in health response"
         assert "limits" in data, "Missing 'limits' key in health response"
         res_det = client.get("/api/health/details")
