@@ -126,6 +126,14 @@ export const EvaluationPage: React.FC = () => {
         </div>
       </div>
 
+      {/* A3: Permanent Synthetic Benchmark Banner */}
+      <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-300 flex items-center gap-2">
+        <ShieldAlert className="w-4 h-4 shrink-0" />
+        <span>
+          <strong>Measured on synthetic test sequences, not on real match footage.</strong> Logistic regression baseline is shown alongside the BiLSTM benchmark below.
+        </span>
+      </div>
+
       {/* Model Overview & Metric Banners */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-navy-900/80 p-5 rounded-xl border border-navy-800 space-y-1">

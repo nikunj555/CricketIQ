@@ -1,124 +1,66 @@
-# CricketIQ — REST API Documentation
+# CricketIQ API Reference
 
-The CricketIQ backend runs on FastAPI with interactive OpenAPI documentation accessible at `http://127.0.0.1:8000/docs`.
+Base URL: `/api` (direct website entry — no authentication token required).
 
----
+## Health & Limits
 
-## Base URL
-```
-http://127.0.0.1:8000/api
-```
+| Method | Path | Description |
+|---|---|---|
+| `GET`/`HEAD` | `/api/health` | Instant liveness check (`status`, `ready`, `is_analyzing`, `limits: {max_mb, min_sec, max_sec}`, model-loaded flags). No DB queries. |
+| `GET` | `/api/health/details` | Detailed diagnostics (DB check, FFmpeg path, disk space, RSS memory, detector status, keep-alive). Returns `503` if PoseLandmarker is unavailable. |
 
----
+## Video Upload, Queue & Media
 
-## Endpoints
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/video/inspect-strikers` | Fast frame-0 inspection (Roboflow two-pass or MediaPipe fallback). Enforces streaming `MAX_UPLOAD_SIZE_MB` limit (`413` on overflow). |
+| `POST` | `/api/video/upload` | Streaming video upload (`100 MB` max, `0.8–30.0 s`). Returns `429` if queue is full (`1 running + 3 waiting`). Queues background analysis. |
+| `GET` | `/api/video/status/{session_id}` | Polling status (`queued`, `processing`, `completed`, `failed`), `progress`, `current_step`, `queue_position`, `error`, and `result` when complete. |
+| `POST` | `/api/video/session/{session_id}/select-striker` | Override locked striker track and re-process. |
+| `GET` | `/api/video/original/{filename}` | Stream uploaded video (`Range` supported). Strict filename validation (no glob/traversal). |
+| `GET` | `/api/video/annotated/{filename}` | Stream skeleton-annotated H.264 video (`Range` supported). Strict filename validation. |
+| `GET` | `/api/video/thumbnail/{filename}` | Fetch JPEG thumbnail. Strict filename validation. |
+| `POST` | `/api/video/debug` | Diagnostic pipeline report. **Disabled (`404`) unless `ENABLE_DEBUG_ENDPOINTS=true`.** |
+| `GET` | `/api/video/debug/{session_id}` | Diagnostic report for a session. **Disabled (`404`) unless `ENABLE_DEBUG_ENDPOINTS=true`.** |
 
-### 1. System Health
-* **`GET /api/health`**
-  * Description: Verifies backend uptime and loaded ML model status.
-  * Response:
-    ```json
-    {
-      "status": "healthy",
-      "service": "CricketIQ — Explainable AI Cricket Batting Technique Analyzer",
-      "version": "1.0.0",
-      "device": "cpu",
-      "models": {
-        "pose_estimator": { "name": "MediaPipe Pose Landmarker Full", "loaded": true },
-        "phase_classifier": { "name": "BiLSTM Temporal Action Phase Classifier", "loaded": true }
-      }
-    }
-    ```
+## Analysis, Sessions & Progress
 
-### 2. Live Batting Coach (Real-Time Mode A)
-* **`POST /api/live/process-frame`**
-  * Description: Ingests sampled webcam frames (base64) at ~10-15 FPS. Runs MediaPipe Pose inference, computes instantaneous joint angles (knee, torso, head), and steps the temporal state machine (`waiting_for_player` -> `ready_for_shot` -> `shot_in_progress` -> `shot_completed`).
-  * Request Body:
-    ```json
-    {
-      "image_base64": "data:image/jpeg;base64,...",
-      "timestamp_ms": 1729900000.0,
-      "session_id": "live_sess_102",
-      "handedness": "Right",
-      "shot_hint": "Cover Drive",
-      "manual_trigger": null
-    }
-    ```
-  * Response includes:
-    * `state`: Current state ("ready_for_shot", "shot_in_progress", "shot_completed", etc.)
-    * `landmarks_normalized`: 33 normalized coordinates for real-time canvas HUD overlay
-    * `current_lead_knee`, `current_torso_lean`, `latency_ms`
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/analysis/{session_id}` | Completed biomechanical analysis result (`202` if still processing, `422` if failed). |
+| `POST` | `/api/analysis/{session_id}/reanalyze` | Re-score an existing session against a different selected shot type. |
+| `GET` | `/api/sessions` | List session history (optional `shot_type`, `category`, `limit`). |
+| `GET` | `/api/sessions/{session_id}` | Single session detail. |
+| `POST` | `/api/sessions/{session_id}/confirm-shot` | Confirm or override shot type. |
+| `DELETE` | `/api/sessions/{session_id}` | Delete session row and associated media files. |
+| `GET` | `/api/progress/summary` | Aggregate progress summary across completed sessions. |
+| `GET` | `/api/progress/shots` | Shot types with completed history. |
+| `GET` | `/api/progress/shots/{shot_type}` | Chronological trend for one shot type. |
 
-* **`POST /api/live/analyze-attempt`**
-  * Description: Evaluates a completed live batting attempt. Applies PyTorch BiLSTM temporal phase classification, identifies impact window, generates an explainable feedback card with practical drill recommendations, computes previous-attempt deltas, and saves the attempt to SQLite.
-  * Response includes:
-    * `attempt_id`, `shot_type`, `main_observation`, `evidence`, `why_it_matters`, `next_action_drill`, `confidence_score`, `processing_latency_ms`, `previous_attempt_comparison`.
+## Shots, Reference, Comparison & Evaluation
 
-* **`WebSocket /api/live/ws/{session_id}`**
-  * Description: Real-time bidirectional WebSocket stream for frame capture and immediate post-shot feedback push notifications.
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/shots` | 25-shot batting catalogue (filterable by `category`, `search`). |
+| `GET` | `/api/shots/{id_or_slug}` | Single shot metadata and coaching cues. |
+| `GET` | `/api/shots/{id_or_slug}/videos` | Curated external Sikana lesson links (`exact` or `related`). |
+| `GET` | `/api/reference/list` | Reference metadata entries. |
+| `GET` | `/api/reference/shots/{shot_id_or_slug}` | Reference details for one shot. |
+| `POST` | `/api/reference/upload` | Upload custom reference clip (streaming size limit). |
+| `GET` | `/api/comparison/references` | Reference benchmark list for comparison. |
+| `POST` | `/api/comparison/compare` | Compare a session against a reference or another session. |
+| `GET` | `/api/evaluation/report` | Classifier evaluation report (**synthetic benchmark** labelled clearly). |
 
-### 3. Video Ingestion & Streaming (Mode B)
-* **`POST /api/video/upload`** (Multipart/Form-Data)
-  * Parameters:
-    * `file`: Binary video file (.mp4, .mov, .avi, .webm)
-    * `shot_type`: "Cover Drive" | "Straight Drive" | "Pull Shot" | "Cut Shot" | "Forward Defensive" | "Unknown"
-    * `handedness`: "Right" | "Left"
-    * `camera_angle`: "Side View" | "Oblique View" | "Front View"
-  * Response:
-    ```json
-    {
-      "session_id": "demo_cd1",
-      "filename": "sample_cover_drive.mp4",
-      "shot_type": "Cover Drive",
-      "handedness": "Right",
-      "camera_angle": "Side View",
-      "message": "Video uploaded successfully. Biomechanical analysis in progress.",
-      "video_url": "/api/video/original/demo_cd1_sample_cover_drive.mp4"
-    }
-    ```
+## Live Batting Coach
 
-* **`GET /api/video/status/{session_id}`**
-  * Description: Polling endpoint for background processing progress.
-  * Response:
-    ```json
-    {
-      "session_id": "demo_cd1",
-      "status": "completed",
-      "progress": 100.0,
-      "current_step": "Analysis complete",
-      "error": null
-    }
-    ```
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/live/process-frame` | Analyze single base64 frame (capped at `2 MB`). |
+| `POST` | `/api/live/analyze-attempt` | Analyze completed live attempt (capped at `300` frames). |
+| `GET` | `/api/live/session/{session_id}/attempts` | Attempts recorded in a live session. |
+| `WS` | `/api/live/ws/{session_id}` | Bidirectional live frame streaming WebSocket. |
 
-* **`GET /api/video/annotated/{filename}`**
-  * Returns: MP4 stream of skeleton-annotated video with HUD overlay.
-
-* **`GET /api/video/thumbnail/{filename}`**
-  * Returns: JPEG thumbnail captured at the impact window.
-
-### 3. Biomechanical Analysis
-* **`GET /api/analysis/{session_id}`**
-  * Description: Retrieves full kinematic telemetry, 7-phase timeline, and explainable coaching feedback.
-  * Response includes:
-    * `summary`: Lead knee flexion at impact, torso forward lean, head stability index, stance width ratio, smoothness score, tracking rate.
-    * `phases`: Contiguous list of phase segments with start/end frames and keyframes.
-    * `time_series`: Frame-by-frame joint angles and normalized metrics.
-    * `coaching_feedback`: Structured evidence-grounded observations with practical drills and disclaimers.
-    * `limitations`: System boundary declarations.
-
-### 4. Reference Comparison
-* **`GET /api/comparison/references`**
-  * Returns list of pre-calibrated MCC benchmark strokes.
-* **`POST /api/comparison/compare`**
-  * Body: `{ "session_id": "demo_cd1", "reference_id": "ref_cover_drive_01", "target_session_id": null }`
-  * Returns: DTW normalized distance, trajectory similarity score (0-100%), aligned time series, and key moment differences.
-
-### 5. Session Persistence
-* **`GET /api/sessions`**
-  * Returns list of past sessions with shot-type breakdown counts.
-* **`DELETE /api/sessions/{session_id}`**
-  * Removes session record and associated media storage files.
-
-### 6. Research Benchmarks
-* **`GET /api/evaluation/report`**
-  * Returns actual experimental test metrics: accuracy, macro F1, confusion matrix, per-class metrics, baseline comparison, loss curves.
+## Real Limits
+- Clip duration: **`0.8–30.0 s`** (`MAX_VIDEO_DURATION_SEC`).
+- Upload size: **`100 MB`** (`MAX_UPLOAD_SIZE_MB`, exposed via `GET /api/health` → `limits.max_mb`).
+- Frame rate: below **`15 fps`** triggers a warning (not a rejection).

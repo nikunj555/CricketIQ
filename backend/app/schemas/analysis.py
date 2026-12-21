@@ -233,4 +233,5 @@ class VideoProcessingStatus(BaseModel):
     progress: float  # 0 to 100
     current_step: str
     error: Optional[str] = None
+    queue_position: Optional[int] = None
     result: Optional[Dict[str, Any]] = None

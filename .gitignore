@@ -32,6 +32,10 @@ wheels/
 *.sqlite
 *.sqlite3
 
+# Test-generated temporary fixtures
+backend/tests/fixtures/norm_*.mp4
+data/
+
 # Storage
 storage/uploads/*
 !storage/uploads/.gitkeep

@@ -16,11 +16,12 @@ _test_db = Path(_test_dir) / "test_cricketiq.db"
 # Set environment variables immediately at conftest load time before any module imports
 os.environ["DATABASE_URL"] = str(_test_db)
 os.environ["DB_PATH"] = str(_test_db)
+os.environ.setdefault("ENV", "development")
 
 from backend.app.core.config import settings
 from backend.app.repositories.session_repository import session_repo
 
-# Explicitly point settings and session_repo to the temporary database
+# Explicitly point settings and repo to the temporary database
 settings.DB_PATH = _test_db
 session_repo.set_db_path(_test_db)
 

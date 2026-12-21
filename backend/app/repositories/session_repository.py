@@ -102,6 +102,7 @@ class SessionRepository:
                 "ALTER TABLE sessions ADD COLUMN detected_camera_view TEXT DEFAULT 'side-on'",
                 "ALTER TABLE sessions ADD COLUMN camera_view_warning TEXT DEFAULT NULL",
                 "ALTER TABLE sessions ADD COLUMN shot_mismatch_warning TEXT DEFAULT NULL",
+                "ALTER TABLE sessions ADD COLUMN user_id TEXT DEFAULT NULL",
             ]:
                 try:
                     conn.execute(col_sql)
@@ -114,6 +115,7 @@ class SessionRepository:
                 "CREATE INDEX IF NOT EXISTS idx_sessions_created_at ON sessions(created_at)",
                 "CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status)",
                 "CREATE INDEX IF NOT EXISTS idx_sessions_shot_type ON sessions(shot_type)",
+                "CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)",
                 "CREATE INDEX IF NOT EXISTS idx_ref_shot_name ON reference_videos(shot_name)",
             ]:
                 try:
@@ -174,7 +176,8 @@ class SessionRepository:
         striker_track_id: Optional[int] = None,
         striker_tap_coords: Optional[str] = None,
         manual_crop_box: Optional[str] = None,
-        created_at: Optional[str] = None
+        created_at: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not category or category == "Other":
             category = resolve_shot_category(shot_type)
@@ -184,17 +187,17 @@ class SessionRepository:
                     INSERT OR REPLACE INTO sessions (
                         session_id, video_filename, original_path, shot_type, predicted_shot_type,
                         prediction_confidence, category, handedness, camera_angle, striker_track_id, striker_tap_coords, manual_crop_box,
-                        status, progress, current_step, created_at
-                    ) VALUES (?, ?, ?, ?, ?, 0.0, ?, ?, ?, ?, ?, ?, 'queued', 0.0, 'File uploaded and queued for processing', ?)
-                """, (session_id, video_filename, original_path, shot_type, shot_type, category, handedness, camera_angle, striker_track_id, striker_tap_coords, manual_crop_box, created_at))
+                        status, progress, current_step, created_at, user_id
+                    ) VALUES (?, ?, ?, ?, ?, 0.0, ?, ?, ?, ?, ?, ?, 'queued', 0.0, 'File uploaded and queued for processing', ?, ?)
+                """, (session_id, video_filename, original_path, shot_type, shot_type, category, handedness, camera_angle, striker_track_id, striker_tap_coords, manual_crop_box, created_at, user_id))
             else:
                 conn.execute("""
                     INSERT OR REPLACE INTO sessions (
                         session_id, video_filename, original_path, shot_type, predicted_shot_type,
                         prediction_confidence, category, handedness, camera_angle, striker_track_id, striker_tap_coords, manual_crop_box,
-                        status, progress, current_step
-                    ) VALUES (?, ?, ?, ?, ?, 0.0, ?, ?, ?, ?, ?, ?, 'queued', 0.0, 'File uploaded and queued for processing')
-                """, (session_id, video_filename, original_path, shot_type, shot_type, category, handedness, camera_angle, striker_track_id, striker_tap_coords, manual_crop_box))
+                        status, progress, current_step, user_id
+                    ) VALUES (?, ?, ?, ?, ?, 0.0, ?, ?, ?, ?, ?, ?, 'queued', 0.0, 'File uploaded and queued for processing', ?)
+                """, (session_id, video_filename, original_path, shot_type, shot_type, category, handedness, camera_angle, striker_track_id, striker_tap_coords, manual_crop_box, user_id))
             conn.commit()
         return self.get_session(session_id)
 
@@ -273,10 +276,10 @@ class SessionRepository:
             ))
             conn.commit()
 
-    def confirm_shot_type(self, session_id: str, confirmed_shot_type: str) -> Optional[Dict[str, Any]]:
+    def confirm_shot_type(self, session_id: str, confirmed_shot_type: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Allows user to manually confirm or override the detected shot type."""
         resolved_category = resolve_shot_category(confirmed_shot_type)
-        session = self.get_session(session_id)
+        session = self.get_session(session_id, user_id=user_id)
         if not session:
             return None
 
@@ -286,63 +289,113 @@ class SessionRepository:
         result_dict["category"] = resolved_category
 
         with self._get_connection() as conn:
-            conn.execute("""
-                UPDATE sessions
-                SET shot_type = ?,
-                    user_confirmed_shot_type = ?,
-                    category = ?,
-                    result_json = ?
-                WHERE session_id = ?
-            """, (
-                confirmed_shot_type,
-                confirmed_shot_type,
-                resolved_category,
-                json.dumps(result_dict),
-                session_id
-            ))
+            if user_id is not None:
+                conn.execute("""
+                    UPDATE sessions
+                    SET shot_type = ?,
+                        user_confirmed_shot_type = ?,
+                        category = ?,
+                        result_json = ?
+                    WHERE session_id = ? AND user_id = ?
+                """, (
+                    confirmed_shot_type,
+                    confirmed_shot_type,
+                    resolved_category,
+                    json.dumps(result_dict),
+                    session_id,
+                    user_id
+                ))
+            else:
+                conn.execute("""
+                    UPDATE sessions
+                    SET shot_type = ?,
+                        user_confirmed_shot_type = ?,
+                        category = ?,
+                        result_json = ?
+                    WHERE session_id = ?
+                """, (
+                    confirmed_shot_type,
+                    confirmed_shot_type,
+                    resolved_category,
+                    json.dumps(result_dict),
+                    session_id
+                ))
             conn.commit()
 
-        return self.get_session(session_id)
+        return self.get_session(session_id, user_id=user_id)
 
-    def update_striker_track_id(self, session_id: str, track_id: int):
+    def update_striker_track_id(self, session_id: str, track_id: int, user_id: Optional[str] = None) -> bool:
         """Updates striker_track_id and resets session status to queued for re-processing."""
         with self._get_connection() as conn:
-            conn.execute("""
-                UPDATE sessions
-                SET striker_track_id = ?,
-                    status = 'queued',
-                    progress = 0.0,
-                    current_step = 'Re-analyzing with selected striker...'
-                WHERE session_id = ?
-            """, (track_id, session_id))
+            if user_id is not None:
+                cur = conn.execute("""
+                    UPDATE sessions
+                    SET striker_track_id = ?,
+                        status = 'queued',
+                        progress = 0.0,
+                        current_step = 'Re-analyzing with selected striker...'
+                    WHERE session_id = ? AND user_id = ?
+                """, (track_id, session_id, user_id))
+            else:
+                cur = conn.execute("""
+                    UPDATE sessions
+                    SET striker_track_id = ?,
+                        status = 'queued',
+                        progress = 0.0,
+                        current_step = 'Re-analyzing with selected striker...'
+                    WHERE session_id = ?
+                """, (track_id, session_id))
             conn.commit()
+            return cur.rowcount > 0
 
-    def update_result(self, session_id: str, result_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def update_result(self, session_id: str, result_dict: Dict[str, Any], user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Updates result_json and associated columns for a session."""
         shot_type = result_dict.get("shot_type") or "Unknown"
         resolved_category = resolve_shot_category(shot_type)
         with self._get_connection() as conn:
-            conn.execute("""
-                UPDATE sessions
-                SET shot_type = ?,
-                    user_confirmed_shot_type = ?,
-                    category = ?,
-                    result_json = ?
-                WHERE session_id = ?
-            """, (
-                shot_type,
-                result_dict.get("user_confirmed_shot_type"),
-                resolved_category,
-                json.dumps(result_dict),
-                session_id
-            ))
+            if user_id is not None:
+                cur = conn.execute("""
+                    UPDATE sessions
+                    SET shot_type = ?,
+                        user_confirmed_shot_type = ?,
+                        category = ?,
+                        result_json = ?
+                    WHERE session_id = ? AND user_id = ?
+                """, (
+                    shot_type,
+                    result_dict.get("user_confirmed_shot_type"),
+                    resolved_category,
+                    json.dumps(result_dict),
+                    session_id,
+                    user_id
+                ))
+            else:
+                cur = conn.execute("""
+                    UPDATE sessions
+                    SET shot_type = ?,
+                        user_confirmed_shot_type = ?,
+                        category = ?,
+                        result_json = ?
+                    WHERE session_id = ?
+                """, (
+                    shot_type,
+                    result_dict.get("user_confirmed_shot_type"),
+                    resolved_category,
+                    json.dumps(result_dict),
+                    session_id
+                ))
             conn.commit()
-        return self.get_session(session_id)
+            if cur.rowcount == 0:
+                return None
+        return self.get_session(session_id, user_id=user_id)
 
-    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+    def get_session(self, session_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         with self._get_connection() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,))
+            if user_id is not None:
+                cur.execute("SELECT * FROM sessions WHERE session_id = ? AND user_id = ?", (session_id, user_id))
+            else:
+                cur.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,))
             row = cur.fetchone()
             if not row:
                 return None
@@ -367,12 +420,17 @@ class SessionRepository:
         self,
         limit: int = 50,
         shot_type: Optional[str] = None,
-        category: Optional[str] = None
+        category: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:
             cur = conn.cursor()
             query = "SELECT * FROM sessions WHERE 1=1"
             params: List[Any] = []
+
+            if user_id is not None:
+                query += " AND user_id = ?"
+                params.append(user_id)
 
             if shot_type and shot_type.lower() != "all":
                 query += " AND (LOWER(shot_type) = LOWER(?) OR LOWER(user_confirmed_shot_type) = LOWER(?))"
@@ -407,12 +465,36 @@ class SessionRepository:
                 results.append(item)
             return results
 
-    def delete_session(self, session_id: str) -> bool:
+    def delete_session(self, session_id: str, user_id: Optional[str] = None) -> bool:
         with self._get_connection() as conn:
             cur = conn.cursor()
-            cur.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+            if user_id is not None:
+                cur.execute("DELETE FROM sessions WHERE session_id = ? AND user_id = ?", (session_id, user_id))
+            else:
+                cur.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
             conn.commit()
             return cur.rowcount > 0
+
+    def delete_user_sessions(self, user_id: str) -> List[Dict[str, Any]]:
+        """Delete all sessions belonging to a user and return deleted rows for media cleanup."""
+        rows = self.list_sessions(limit=5000, user_id=user_id)
+        with self._get_connection() as conn:
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            conn.commit()
+        return rows
+
+    def count_unowned_sessions(self) -> int:
+        with self._get_connection() as conn:
+            cur = conn.execute("SELECT COUNT(*) as cnt FROM sessions WHERE user_id IS NULL")
+            row = cur.fetchone()
+            return int(row["cnt"]) if row else 0
+
+    def delete_legacy_unowned_sessions(self) -> int:
+        """Delete legacy rows where user_id IS NULL."""
+        with self._get_connection() as conn:
+            cur = conn.execute("DELETE FROM sessions WHERE user_id IS NULL")
+            conn.commit()
+            return cur.rowcount
 
     # -------------------------------------------------------------------------
     # Reference Video Management

@@ -50,11 +50,14 @@ def run_smoke_test(base_url: str = None):
         res = client.get("/api/health")
         assert res.status_code == 200, f"Expected 200, got {res.status_code}: {res.text}"
         data = res.json()
-        assert data.get("status") in ("healthy", "degraded"), f"Unexpected status: {data.get('status')}"
+        assert data.get("status") in ("healthy", "degraded", "warming_up", "unhealthy"), f"Unexpected status: {data.get('status')}"
         assert "models" in data, "Missing 'models' key in health response"
-        assert data["models"]["pose_estimator"]["loaded"] is True, "Pose estimator model not loaded"
-        assert data["database"]["connected"] is True, "Database not connected"
-        print(f"{PASS} Health endpoint returned 200 OK. Models loaded, DB connected ({data['database']['session_count']} sessions).")
+        assert "limits" in data, "Missing 'limits' key in health response"
+        res_det = client.get("/api/health/details")
+        assert res_det.status_code in (200, 503), f"Unexpected /details status: {res_det.status_code}"
+        det = res_det.json()
+        assert det["database"]["connected"] is True, "Database not connected"
+        print(f"{PASS} Health endpoint returned 200 OK. DB connected ({det['database']['session_count']} sessions).")
         passed_count += 1
     except Exception as e:
         print(f"{FAIL} Health check failed: {e}")

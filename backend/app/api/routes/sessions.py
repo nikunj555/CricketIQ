@@ -18,7 +18,7 @@ class ConfirmShotRequest(BaseModel):
 def list_sessions(
     limit: int = Query(50, ge=1, le=100),
     shot_type: Optional[str] = Query(None, description="Filter by shot type"),
-    category: Optional[str] = Query(None, description="Filter by shot category")
+    category: Optional[str] = Query(None, description="Filter by shot category"),
 ):
     raw_list = session_repo.list_sessions(limit=limit, shot_type=shot_type, category=category)
     items = []

@@ -700,74 +700,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ sessionId, onSelec
     return 4;
   };
 
-  // Video URLs for Original and Annotated streams
   const originalVideoUrl = analysis ? api.getVideoUrl(`/api/video/original/${analysis.video_filename}`) : '';
   const annotatedVideoUrl = analysis?.annotated_video_path ? api.getVideoUrl(analysis.annotated_video_path) : '';
   const primaryVideoSource = singleSource === 'annotated' && annotatedVideoUrl ? annotatedVideoUrl : originalVideoUrl;
 
-  // Calibrated Plain-English Confidence Variables
-  const shotConf = analysis?.shot_confidence;
-  const confPct =
-    shotConf?.confidence != null
-      ? Math.round(shotConf.confidence)
-      : Math.round((analysis?.prediction_confidence ?? 0) * 100);
-  const confLevel =
-    shotConf?.level ||
-    (confPct >= 85 ? 'Very sure' : confPct >= 65 ? 'Fairly sure' : confPct >= 45 ? 'Not very sure' : "Can't tell");
-  const confLevelCode =
-    shotConf?.level_code ||
-    (confPct >= 85 ? 'very_sure' : confPct >= 65 ? 'fairly_sure' : confPct >= 45 ? 'not_sure' : 'cant_tell');
-
-  const confColor =
-    confLevelCode === 'very_sure'
-      ? 'text-emerald-400'
-      : confLevelCode === 'fairly_sure'
-      ? 'text-[#7FEA35]'
-      : confLevelCode === 'not_sure'
-      ? 'text-amber-400'
-      : 'text-slate-400';
-
-  const confBarBg =
-    confLevelCode === 'very_sure'
-      ? 'bg-emerald-400'
-      : confLevelCode === 'fairly_sure'
-      ? 'bg-[#7FEA35]'
-      : confLevelCode === 'not_sure'
-      ? 'bg-amber-400'
-      : 'bg-slate-500';
-
-  const confBadgeClass =
-    confLevelCode === 'very_sure'
-      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
-      : confLevelCode === 'fairly_sure'
-      ? 'bg-lime-950/80 text-lime-300 border-lime-800'
-      : confLevelCode === 'not_sure'
-      ? 'bg-amber-950/80 text-amber-300 border-amber-800'
-      : 'bg-slate-800 text-slate-300 border-slate-700';
-
-  const candidatePills =
-    shotConf?.top3?.map((candidate) => {
-      const c = candidate as any;
-      return {
-        shot: c.shot_name ?? c.shot ?? 'Possible shot',
-        pct: c.confidence_pct ?? c.pct ?? Math.round((c.calibrated_probability ?? c.calibrated_prob ?? c.score ?? 0) * 100)
-      };
-    }) ||
-    analysis?.shot_classification?.top_candidates?.map((c) => ({
-      shot: c.shot_name,
-      pct: (c as any).confidence_pct ?? Math.round(c.score * 100)
-    })) ||
-    [];
-
-  const confidenceReasons =
-    shotConf?.reasons && shotConf.reasons.length > 0
-      ? shotConf.reasons
-      : [
-          ...(((analysis?.shot_classification as any)?.evidence || []) as string[]),
-          ...(analysis?.camera_view_warning ? [analysis.camera_view_warning] : []),
-          'Not enough evidence to provide further confidence details.'
-        ];
-
+  // Video URLs for Original and Annotated streams
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Top Header: Batting Technique Coach Header with Shot Check Status */}

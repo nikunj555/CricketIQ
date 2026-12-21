@@ -438,10 +438,26 @@ Render free tier containers spin down after 15 minutes of inactivity. When a req
    - The upload button disables while `ready: false` and enables automatically as soon as `ready: true`.
 
 ### C. Vercel Frontend Deployment
-Deploy the `frontend/` directory to Vercel with single-click rewrites configured in `vercel.json`:
+Deploy the `frontend/` directory to Vercel (Root Directory = `frontend`) with rewrites configured in `frontend/vercel.json`:
 - `/api/:path*` ➔ `https://cricketiq-v17s.onrender.com/api/:path*`
-- `/videos/:path*` ➔ `https://cricketiq-v17s.onrender.com/videos/:path*`
-- `/thumbnails/:path*` ➔ `https://cricketiq-v17s.onrender.com/thumbnails/:path*`
+- `/public/:path*` ➔ `https://cricketiq-v17s.onrender.com/public/:path*`
+
+Private user uploads, annotated videos, and thumbnails are **never** publicly mounted; they are served exclusively through short-lived HMAC-signed URLs from `GET /api/media/sign`.
+
+### D. Direct Access & Environment Configuration (Render Python Runtime)
+CricketIQ opens **directly** with no signup or login gate. The live Render service runs the **Python runtime** (`pip install` + `uvicorn backend.app.main:app`), NOT Docker — so `render.yaml` and `Dockerfile` are not automatically applied; every setting below must be configured in the Render dashboard environment variables.
+
+| Variable | Description | Default / Example |
+|---|---|---|
+| `ENV` | Runtime environment (`development` or `production`) | `production` |
+| `CORS_ORIGINS` | Exact allowed frontend origin(s) (never `*`) | `https://<your-vercel-app>.vercel.app` |
+| `MAX_UPLOAD_SIZE_MB` | Streaming upload size limit (HTTP 413 if exceeded) | `100` |
+| `MEDIA_RETENTION_HOURS` | Auto-delete user media files older than N hours | `24` |
+| `ENABLE_DEBUG_ENDPOINTS` | Gate `/api/video/debug*` (keep `false` in production) | `false` |
+
+**Real upload limits:** clip duration `0.8–30.0 s`, max file size read from `GET /api/health` (`100 MB`), below `15 fps` shows a warning (not a rejection). Session history lives in local SQLite on Render's ephemeral disk and **may reset when the free server restarts**.
+
+**Backend test count:** `pytest backend/tests --collect-only -q` → `160 tests collected`. Frontend stack: **React 19**, TypeScript, Vite, Tailwind CSS.
 
 ### D. Roboflow RF-DETR Striker Isolation Setup (Render Configuration)
 CricketIQ integrates a hosted Roboflow RF-DETR object-detection model (`cricketiq-1-rfdetr-small-t1`) trained to detect `batter`, `bowler`, `non_striker`, `bat`, `ball`, and `stumps` so **only the active striker is analysed**.

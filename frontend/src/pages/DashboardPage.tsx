@@ -362,7 +362,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-bold text-[#F5F5F5]">Recent Practice Sessions</h2>
-              <p className="text-xs text-[#A5A9AD]">Select any practice attempt to inspect video, skeleton, and kinematics</p>
+              <p className="text-xs text-[#A5A9AD]">
+                Select any practice attempt to inspect video, skeleton, and kinematics · History may reset when the free server restarts.
+              </p>
             </div>
             <button
               onClick={() => onSelectTab('progress')}

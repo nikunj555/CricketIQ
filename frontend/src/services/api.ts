@@ -49,16 +49,20 @@ async function delay(ms: number): Promise<void> {
 }
 
 async function apiFetch(input: string, init?: RequestInit, retries: number = 2): Promise<Response> {
+  const method = (init?.method || 'GET').toUpperCase();
+  const isIdempotentGet = method === 'GET' || method === 'HEAD';
   const isHealthCheck = typeof input === 'string' && input.includes('/health');
   const isUpload =
     typeof input === 'string' &&
     (input.includes('/video/upload') || input.includes('/inspect-strikers'));
-  // Health checks allow up to 30s (Render cold start can take 60-70s, but apiFetch retries handle that)
+  // R6: Never auto-retry POST uploads or non-idempotent requests
+  const maxAttempts = isIdempotentGet ? retries : 0;
+  // Health checks allow up to 30s
   const timeoutMs = isHealthCheck ? 30000 : (isUpload ? 300000 : 45000);
 
   let lastError: unknown;
 
-  for (let attempt = 0; attempt <= retries; attempt++) {
+  for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -69,8 +73,13 @@ async function apiFetch(input: string, init?: RequestInit, retries: number = 2):
       };
       const response = await fetch(input, fetchInit);
       clearTimeout(timeoutId);
-      // Retry transient 502/503/504 gateway or cold-start hiccups from hosting providers (Render)
-      if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < retries) {
+
+      // Retry transient 502/503/504 only on idempotent GETs
+      if (
+        isIdempotentGet &&
+        (response.status === 502 || response.status === 503 || response.status === 504) &&
+        attempt < maxAttempts
+      ) {
         await delay(800 * (attempt + 1));
         continue;
       }
@@ -84,8 +93,7 @@ async function apiFetch(input: string, init?: RequestInit, retries: number = 2):
         errorObj?.message?.includes('Failed to fetch') ||
         errorObj?.message?.includes('NetworkError');
 
-      // Only retry network errors if attempts remaining and not an intentional abort
-      if (isNetworkError && attempt < retries && errorObj?.name !== 'AbortError') {
+      if (isIdempotentGet && isNetworkError && attempt < maxAttempts && errorObj?.name !== 'AbortError') {
         await delay(500 * (attempt + 1));
         continue;
       }

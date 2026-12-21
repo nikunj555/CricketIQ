@@ -71,20 +71,14 @@ async def upload_custom_reference(
     if not shot:
         raise HTTPException(status_code=400, detail=f"Invalid shot ID '{shot_id}'.")
 
-    ext = Path(file.filename).suffix.lower()
-    if ext not in settings.ALLOWED_EXTENSIONS:
-        raise HTTPException(status_code=400, detail=f"Unsupported format '{ext}'.")
+    from backend.app.api.routes.video import validate_safe_extension, stream_upload_with_limit
+    ext = validate_safe_extension(file.filename)
 
-    ref_uuid = f"custom_ref_{str(uuid.uuid4())[:8]}"
-    safe_filename = f"{ref_uuid}_{file.filename.replace(' ', '_')}"
+    ref_uuid = f"custom_ref_{uuid.uuid4().hex[:8]}"
+    safe_filename = f"{ref_uuid}_{uuid.uuid4().hex[:8]}{ext}"
     saved_path = settings.UPLOADS_DIR / safe_filename
 
-    try:
-        with open(saved_path, "wb") as buf:
-            shutil.copyfileobj(file.file, buf)
-    except (OSError, IOError) as e:
-        logger.exception(f"Failed to save reference video {file.filename}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to save video: {e}")
+    await stream_upload_with_limit(file, saved_path)
 
     # Generate thumbnail
     thumb_filename = f"{ref_uuid}_thumb.jpg"

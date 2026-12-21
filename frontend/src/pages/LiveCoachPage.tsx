@@ -244,7 +244,7 @@ export const LiveCoachPage: React.FC<LiveCoachPageProps> = ({
         'Helicopter Shot': 'sample_helicopter_shot.mp4',
       };
       const filename = shotFileMap[targetShot] || 'real_cricketer_cover_drive.mp4';
-      video.src = api.getVideoUrl(`/api/video/original/${filename}`);
+      video.src = api.getVideoUrl(`/public/${filename}`);
       video.loop = true;
       video.setAttribute('playsinline', 'true');
       video.setAttribute('autoplay', 'true');

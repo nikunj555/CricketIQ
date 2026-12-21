@@ -27,22 +27,48 @@ class Settings:
     HOST: str = os.getenv("HOST", "127.0.0.1")
     PORT: int = int(os.getenv("PORT", "8000"))
     
+    # Environment
+    ENV: str = os.getenv("ENV", "development").strip().lower()
+
     # Storage directories
     STORAGE_DIR: Path = Path(os.getenv("STORAGE_DIR", str(ROOT_DIR / "storage")))
     UPLOADS_DIR: Path = STORAGE_DIR / "uploads"
     ANNOTATED_DIR: Path = STORAGE_DIR / "annotated"
     THUMBNAILS_DIR: Path = STORAGE_DIR / "thumbnails"
+    PUBLIC_DIR: Path = STORAGE_DIR / "public"
+    DATA_DIR: Path = Path(os.getenv("DATA_DIR", str(STORAGE_DIR.parent / "data")))
 
     @property
     def DB_PATH(self) -> Path:
         custom = os.getenv("DATABASE_URL") or os.getenv("DB_PATH")
         if custom:
             return Path(custom)
-        return self.STORAGE_DIR / "cricketiq.db"
+        return self.DATA_DIR / "cricketiq.db"
 
     @DB_PATH.setter
     def DB_PATH(self, value: Path):
         os.environ["DB_PATH"] = str(value)
+
+    @property
+    def USERS_DB_PATH(self) -> Path:
+        custom = os.getenv("USERS_DB_PATH")
+        if custom:
+            return Path(custom)
+        return self.DB_PATH.parent / "users.db"
+
+    # Auth & Email configuration (values come from env; never hard-code secrets)
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "").strip()
+    JWT_EXPIRE_HOURS: int = int(os.getenv("JWT_EXPIRE_HOURS", "12"))
+    JKLU_EMAIL_DOMAINS: list = [
+        d.strip().lower().lstrip("@")
+        for d in os.getenv("JKLU_EMAIL_DOMAINS", "jklu.edu.in").split(",")
+        if d.strip()
+    ]
+    AUTH_DATABASE_URL: str = os.getenv("AUTH_DATABASE_URL", "").strip()
+    EMAIL_PROVIDER: str = os.getenv("EMAIL_PROVIDER", "brevo").strip().lower()
+    BREVO_API_KEY: str = os.getenv("BREVO_API_KEY", "").strip()
+    MAIL_FROM_EMAIL: str = os.getenv("MAIL_FROM_EMAIL", "").strip()
+    MAIL_FROM_NAME: str = os.getenv("MAIL_FROM_NAME", "CricketIQ").strip()
     
     # Model assets
     MODEL_ASSET_PATH: Path = BASE_DIR / "app" / "models" / "assets" / "pose_landmarker_full.task"
@@ -73,24 +99,28 @@ class Settings:
     MIN_BATTERS_FOR_SUPPORTED_SHOT: int = int(os.getenv("MIN_BATTERS_FOR_SUPPORTED_SHOT", "2"))
     LABELED_FIXTURES_DIR: Path = BASE_DIR / "tests" / "fixtures" / "labeled"
     
-    # Upload limits
-    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "150"))
+    # Upload limits & debug
+    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "100"))
+    MEDIA_RETENTION_HOURS: int = int(os.getenv("MEDIA_RETENTION_HOURS", "24"))
+    ENABLE_DEBUG_ENDPOINTS: bool = os.getenv("ENABLE_DEBUG_ENDPOINTS", "false").lower() == "true"
     ALLOWED_EXTENSIONS: set = {".mp4", ".mov", ".avi", ".webm", ".mkv", ".m4v"}
     MAX_FRAMES_TO_PROCESS: int = int(os.getenv("MAX_FRAMES_TO_PROCESS", "900"))
     MAX_VIDEO_DURATION_SEC: float = float(os.getenv("MAX_VIDEO_DURATION_SEC", "30.0"))
     DEFAULT_SAMPLE_RATE: int = 1       # 1 = every frame
     
-    # CORS
+    # CORS (localhost dev ports only by default; set exact Vercel origin in CORS_ORIGINS env)
     CORS_ORIGINS: list = [
         origin.strip() for origin in os.getenv(
             "CORS_ORIGINS",
-            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,*"
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
         ).split(",") if origin.strip()
     ]
 
 settings = Settings()
 
-# Ensure storage directories exist
+# Ensure storage & data directories exist
 os.makedirs(settings.UPLOADS_DIR, exist_ok=True)
 os.makedirs(settings.ANNOTATED_DIR, exist_ok=True)
 os.makedirs(settings.THUMBNAILS_DIR, exist_ok=True)
+os.makedirs(settings.PUBLIC_DIR, exist_ok=True)
+os.makedirs(settings.DATA_DIR, exist_ok=True)

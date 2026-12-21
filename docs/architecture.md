@@ -1,85 +1,24 @@
-# CricketIQ — System Architecture & Data Flow
+# CricketIQ Architecture
 
-## 1. High-Level Architecture
+## Overview
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS (deployed to Vercel from `frontend/` via `frontend/vercel.json`, rewriting `/api/*` and `/public/*` to Render).
+- **Backend:** FastAPI, MediaPipe Pose Landmarker (CPU/XNNPACK), OpenCV headless, FFmpeg (`imageio-ffmpeg`), SQLite (deployed on Render Python runtime: `pip install` + `uvicorn backend.app.main:app`).
+- **Access model:** Direct website entry — no signup/login gate.
 
-CricketIQ is structured as a decoupled full-stack sports analytics application comprising two complementary modes:
-- **Mode A: Live Batting Coach (Real-Time)** — Connects to device camera via `getUserMedia`, runs lightweight pose tracking & state machine, detecting shots in real time and providing concise feedback cards immediately after each shot.
-- **Mode B: Detailed Video Analysis (XAI)** — Comprehensive workspace providing skeleton video overlays, Recharts time-series, 7-phase timeline breakdown, Dynamic Time Warping (DTW) reference comparison, and longitudinal progress tracking.
+## Request & Analysis Flow
+1. User selects a batting shot, uploads a clip (`0.8–30.0 s`, max `100 MB`).
+2. `POST /api/video/upload` streams the file in 1 MB chunks (`413` on overflow), saves under a UUID filename (never the client filename), and checks the FIFO queue (`1 running + 3 waiting`, else `429`).
+3. `video_service.process_video_session` acquires `_processing_lock` (updating `status="queued"` and `queue_position` if busy), validates/transcodes video via FFmpeg, runs optional Roboflow two-pass striker detection (with MediaPipe fallback), extracts 33 pose landmarks per frame, runs kinematic phase detection, writes annotated H.264 video frame by frame, computes scores/feedback against the selected shot reference, persists to SQLite (`data/cricketiq.db`), and calls `gc.collect()`.
+4. Frontend polls `GET /api/video/status/{session_id}` and renders the Workspace with original/annotated `<video>` streams.
 
-```mermaid
-flowchart TD
-    User["User / Athlete (Web Browser)"] -->|"Live Camera Feed (getUserMedia)"| ModeA["Mode A: Live Batting Coach (Port 5173)"]
-    User -->|"Uploads video (MP4/MOV)"| ModeB["Mode B: Detailed Analysis Workspace"]
-    
-    ModeA -->|"Frames / WebSockets"| LiveAPI["Live Coach Router (/api/live)"]
-    LiveAPI --> LiveService["LiveCoachService (State Machine & Burst Detector)"]
-    LiveService --> PoseService["PoseService (MediaPipe Pose Landmarker)"]
-    LiveService --> GeometryService["GeometryService (Vector Calculations & Scale Normalization)"]
-    LiveService --> PhaseService["PhaseService (PyTorch BiLSTM Classifier)"]
-    LiveService --> FeedbackService["FeedbackService (Post-Shot Evidence Drills)"]
-    
-    ModeB --> VideoService["VideoService (Frame Decoding & Sampling)"]
-    VideoService --> PoseService
-    VideoService --> GeometryService
-    GeometryService --> PhaseService
-    PhaseService --> DTWService["DTWService (Dynamic Time Warping Alignment)"]
-    DTWService --> FeedbackService
-    
-    FeedbackService --> SessionRepo["SessionRepository (SQLite 3 Storage)"]
-    SessionRepo -->|"Attempt Telemetry & Video Data"| Backend["FastAPI Backend (Port 8000)"]
-    Backend -->|"Live Sync & Visualizations"| Frontend["React + TypeScript UI"]
-```
+## Model Notes
+- **BiLSTM (`phase_bilstm.npz`):** Trained benchmark model evaluated on **synthetic** test sequences; **live phase detection uses the kinematic detector**.
+- **Hand Landmarker:** Disabled by default (`ENABLE_HAND_LANDMARKER=false`) to stay inside Render's 512 MB memory budget.
+- **Roboflow RF-DETR:** Hosted serverless inference (`ROBOFLOW_API_KEY` from env only); zero local detector weights.
 
----
-
-## 2. Component Responsibilities
-
-| Component | Technology | Primary Responsibility |
-| :--- | :--- | :--- |
-| **Frontend UI** | React 18, Vite, TypeScript, Tailwind CSS, Recharts, Lucide | User interaction, video playback with synchronized frame scrubber, interactive kinematic curves, 7x7 confusion matrix visualization, progress tracking |
-| **API Layer** | FastAPI, Pydantic v2, Uvicorn | Request validation, asynchronous background processing, video streaming, session persistence endpoints |
-| **Pose Estimator** | Google MediaPipe Pose Landmarker Full | Monocular image extraction of 33 human joint coordinates $(x, y, z)$ and visibility confidence |
-| **Kinematics Engine** | NumPy, Vector Geometry | Scale-normalized calculations: Lead/rear knee flexion, torso inclination from vertical, head stability, normalized stance width |
-| **Temporal Phase Classifier** | PyTorch BiLSTM (2-layer, hidden 64, bidirectional) | Temporal sequence classification into 7 distinct batting action phases (Stance, Backswing, Stride, Downswing, Impact, Follow-through, Recovery) |
-| **Sequence Comparator** | Pure NumPy Vectorized DTW | Dynamic Time Warping alignment of multivariate temporal trajectories between player attempts and MCC benchmark standards |
-| **Coaching Feedback Engine** | Rule-Based XAI Engine | Evaluates observed metrics against coaching tolerance bands and generates structured, evidence-grounded drill suggestions with technical limitations |
-| **Data Persistence** | SQLite | Session metadata, summary metrics, phase boundaries, and frame-level time series |
-
----
-
-## 3. Asynchronous Video Processing Flow
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant Frontend
-    participant API as FastAPI Router
-    participant Repo as SQLite Database
-    participant Worker as Background VideoService
-    participant MediaPipe as MediaPipe Landmarker
-    participant BiLSTM as PyTorch BiLSTM
-
-    User->>Frontend: Selects video and shot type ("Cover Drive")
-    Frontend->>API: POST /api/video/upload (Multipart)
-    API->>Repo: Creates session with status='queued'
-    API-->>Frontend: Returns session_id ("demo_cd1")
-    API->>Worker: Dispatches background processing task
-
-    loop Status Polling
-        Frontend->>API: GET /api/video/status/{session_id}
-        API-->>Frontend: progress: 15% -> 50% -> 90%
-    end
-
-    Worker->>Worker: Decodes video frames (OpenCV)
-    Worker->>MediaPipe: Extracts 33 landmarks per frame
-    Worker->>Worker: Calculates joint angles & normalized kinematics
-    Worker->>BiLSTM: Inferences temporal feature matrix (T x 14)
-    BiLSTM-->>Worker: Frame-level phase predictions & confidences
-    Worker->>Worker: Renders skeleton overlay & writes annotated MP4
-    Worker->>Repo: Saves final analysis JSON & sets status='completed'
-
-    Frontend->>API: GET /api/analysis/{session_id}
-    API-->>Frontend: Full AnalysisResult payload
-    Frontend->>User: Displays interactive workspace with synchronized video & charts
-```
+## Storage & Security Hygiene
+- Database lives at `DATA_DIR/cricketiq.db` (outside any served static mount). Only `storage/public` is mounted at `/public`.
+- Media endpoints validate exact filenames (`^[A-Za-z0-9_.-]+$`) and verify `resolve().is_relative_to(...)` (no glob, no path traversal).
+- Debug endpoints (`/api/video/debug*`) return `404` unless `ENABLE_DEBUG_ENDPOINTS=true`.
+- Startup sweep removes stale `temp_*` files (> 1 h) and expired media (> `MEDIA_RETENTION_HOURS`, default 24 h).
+- Session history is stored in SQLite on Render's ephemeral disk and **may reset when the free server restarts**.
