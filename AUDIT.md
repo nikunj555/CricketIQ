@@ -1,3 +1,5 @@
+> **HISTORICAL DOCUMENT:** Written in November 2026 (React 18). See `docs/HARDENING_REPORT.md` for current verified state (React 19, direct website entry, hardened media/upload security, R2 queue).
+
 # CricketIQ Comprehensive Hardening & Pipeline Audit (Phase 0)
 
 Date: November 2026  

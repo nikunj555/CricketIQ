@@ -444,26 +444,20 @@ Deploy the `frontend/` directory to Vercel (Root Directory = `frontend`) with re
 
 Private user uploads, annotated videos, and thumbnails are **never** publicly mounted; they are served exclusively through short-lived HMAC-signed URLs from `GET /api/media/sign`.
 
-### D. JKLU-Only Authentication & Brevo HTTPS Email (Render Free Tier)
-Only verified `@jklu.edu.in` accounts can access the app. Because Render free web services **block outbound SMTP ports 25, 465, and 587**, OTP emails are sent over HTTPS (port 443) via the **Brevo transactional email API**.
+### D. Direct Access & Environment Configuration (Render Python Runtime)
+CricketIQ opens **directly** with no signup or login gate. The live Render service runs the **Python runtime** (`pip install` + `uvicorn backend.app.main:app`), NOT Docker — so `render.yaml` and `Dockerfile` are not automatically applied; every setting below must be configured in the Render dashboard environment variables.
 
 | Variable | Description | Default / Example |
 |---|---|---|
 | `ENV` | Runtime environment (`development` or `production`) | `production` |
-| `JWT_SECRET` | HS256 signing secret (required, >= 32 chars in production) | set in Render dashboard |
-| `JWT_EXPIRE_HOURS` | Access token lifetime in hours | `12` |
-| `JKLU_EMAIL_DOMAINS` | Comma-separated allowed email domains (exact match) | `jklu.edu.in` |
-| `AUTH_DATABASE_URL` | External Postgres URL for persistent users & OTPs (Neon free tier) | set in Render dashboard |
-| `EMAIL_PROVIDER` | Transactional HTTPS email provider | `brevo` |
-| `BREVO_API_KEY` | Brevo API key (**NEVER** commit to Git) | set in Render dashboard |
-| `MAIL_FROM_EMAIL` | Verified sender address in Brevo | `your-verified-sender@example.com` |
-| `MAIL_FROM_NAME` | Sender display name | `CricketIQ` |
-| `CORS_ORIGINS` | Exact allowed frontend origin(s) (never `*` with auth) | `https://<your-vercel-app>.vercel.app` |
+| `CORS_ORIGINS` | Exact allowed frontend origin(s) (never `*`) | `https://<your-vercel-app>.vercel.app` |
 | `MAX_UPLOAD_SIZE_MB` | Streaming upload size limit (HTTP 413 if exceeded) | `100` |
 | `MEDIA_RETENTION_HOURS` | Auto-delete user media files older than N hours | `24` |
 | `ENABLE_DEBUG_ENDPOINTS` | Gate `/api/video/debug*` (keep `false` in production) | `false` |
 
-**Real upload limits:** clip duration `0.8–30.0 s`, max file size from `GET /api/health` (`100 MB`), below `15 fps` shows a warning (not a rejection). Session history lives in local SQLite on Render's ephemeral disk and **may reset when the free server restarts**; user accounts persist in `AUTH_DATABASE_URL`.
+**Real upload limits:** clip duration `0.8–30.0 s`, max file size read from `GET /api/health` (`100 MB`), below `15 fps` shows a warning (not a rejection). Session history lives in local SQLite on Render's ephemeral disk and **may reset when the free server restarts**.
+
+**Backend test count:** `pytest backend/tests --collect-only -q` → `160 tests collected`. Frontend stack: **React 19**, TypeScript, Vite, Tailwind CSS.
 
 ### D. Roboflow RF-DETR Striker Isolation Setup (Render Configuration)
 CricketIQ integrates a hosted Roboflow RF-DETR object-detection model (`cricketiq-1-rfdetr-small-t1`) trained to detect `batter`, `bowler`, `non_striker`, `bat`, `ball`, and `stumps` so **only the active striker is analysed**.
