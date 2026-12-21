@@ -207,7 +207,7 @@ export const ProgressPage: React.FC<ProgressPageProps> = ({
             </span>
           </h1>
           <p className="text-xs text-[#A5A9AD] mt-0.5">
-            Track your technique score trend, joint angle improvements against ideal MCC benchmarks, and recurring faults.
+            Track your technique score trend, joint angle improvements against ideal MCC benchmarks, and recurring faults. History may reset when the free server restarts.
           </p>
         </div>
 
