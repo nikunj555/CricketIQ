@@ -281,6 +281,15 @@ async def upload_video(
             except (ValueError, TypeError):
                 parsed_striker_track_id = None
 
+    # R2: Cap concurrent queue at 1 running + MAX_QUEUED_JOBS waiting
+    from backend.app.services.video_service import MAX_QUEUED_JOBS, get_queue_state
+    is_running, queued_cnt = get_queue_state()
+    if is_running and queued_cnt >= MAX_QUEUED_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Server is busy ({MAX_QUEUED_JOBS} analyses already waiting). Please retry in a minute."
+        )
+
     # Fail fast if server AI engine is not ready
     pose_service.ensure_loaded()
     if pose_service.landmarker is None:
@@ -340,15 +349,21 @@ async def upload_video(
 
 @router.get("/status/{session_id}", response_model=VideoProcessingStatus)
 def get_processing_status(session_id: str):
+    from backend.app.services.video_service import get_queue_position
     session = session_repo.get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+    qpos = get_queue_position(session_id)
+    step = session["current_step"]
+    if qpos is not None:
+        step = f"Waiting for another analysis (position {qpos})"
     return VideoProcessingStatus(
         session_id=session_id,
         status=session["status"],
         progress=session["progress"],
-        current_step=session["current_step"],
+        current_step=step,
         error=session["error"],
+        queue_position=qpos,
         result=session.get("result") if session.get("status") == "completed" else None
     )
 

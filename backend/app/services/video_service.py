@@ -30,6 +30,24 @@ logger = logging.getLogger(__name__)
 
 # Enforce single concurrent video processing job across web worker to preserve memory (< 450MB on Render 512MB tier)
 _processing_lock = threading.Lock()
+_queue_meta_lock = threading.Lock()
+_waiting_queue: List[str] = []
+MAX_QUEUED_JOBS = 3  # 1 running + 3 waiting max (else HTTP 429)
+
+
+def get_queue_state() -> Tuple[bool, int]:
+    """Return (is_running, queued_count)."""
+    with _queue_meta_lock:
+        return _processing_lock.locked(), len(_waiting_queue)
+
+
+def get_queue_position(session_id: str) -> Optional[int]:
+    """Return 1-based queue position if session is waiting, else None."""
+    with _queue_meta_lock:
+        try:
+            return _waiting_queue.index(session_id) + 1
+        except ValueError:
+            return None
 
 
 _UNKNOWN_SHOT_LABELS = {"no clear shot detected", "uncertain", "unrecognised shot", "unrecognized shot", "unknown", ""}
@@ -281,14 +299,21 @@ class VideoService:
             logger.error(f"Session {session_id} not found in database.")
             return
 
-        # Queue serialization lock to keep memory strictly under 450MB on Render free tier
+        # Queue serialization lock (1 running + up to 3 waiting) to keep memory under Render 512MB limit
         acquired = _processing_lock.acquire(blocking=False)
         if not acquired:
+            with _queue_meta_lock:
+                if session_id not in _waiting_queue:
+                    _waiting_queue.append(session_id)
+                pos = _waiting_queue.index(session_id) + 1
             session_repo.update_progress(
-                session_id, "processing", 1.0,
-                "Another video is currently processing. Queued to prevent memory limits..."
+                session_id, "queued", 0.0,
+                f"Waiting for another analysis (position {pos})"
             )
             acquired = _processing_lock.acquire(blocking=True, timeout=300)
+            with _queue_meta_lock:
+                if session_id in _waiting_queue:
+                    _waiting_queue.remove(session_id)
             if not acquired:
                 err_msg = "Server is busy processing other video analyses. Please retry in a few moments."
                 session_repo.update_progress(session_id, "failed", 0.0, err_msg, error=err_msg)
@@ -296,11 +321,12 @@ class VideoService:
 
         input_path = Path(session_data["original_path"])
 
-        # Guard: Fail early if pose landmarker is not loaded; never score 0.0% as user video quality
+        # Guard: Fail early if pose landmarker is not loaded; always release lock
         pose_service.ensure_loaded()
         if pose_service.landmarker is None:
             err_msg = f"Pose estimation model is unavailable on the server ({pose_service.init_error or 'PoseLandmarker not loaded'})."
             session_repo.update_progress(session_id, "failed", 0.0, err_msg, error=err_msg)
+            _processing_lock.release()
             return
 
         # Normalize video: apply rotation metadata, transcode unsupported codecs (HEVC, .mov) / VFR to constant H.264
