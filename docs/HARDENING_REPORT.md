@@ -41,7 +41,7 @@ Branch: `hardening-auth` (no merge to `main`, no force-push, no secrets).
 - **A1 — fixed** — Startup banner computes calibrated vs baseline-guidance shot counts dynamically.
 - **A2 — fixed** — Replaced all 25 `"player_name"` attributions in `backend/app/data/reference_catalogue.py` with `"Reference technique (coaching manual ranges)"`.
 - **A3 — fixed** — Permanent synthetic benchmark banner on `frontend/src/pages/EvaluationPage.tsx`.
-- **A4 — partly fixed** — Updated `README.md` (React 19, `160 tests collected`, direct access, Python runtime note, real limits) and marked `AUDIT.md` historical. `docs/api.md`, `docs/architecture.md`, and `MEDIA_LICENSES.md` still need full sync.
+- **A4 — fixed** — Updated `README.md` (React 19, `160 tests collected`, direct access, Python runtime note, real limits), marked `AUDIT.md` historical, and rewrote `docs/api.md`, `docs/architecture.md`, and `MEDIA_LICENSES.md`.
 - **A5 — fixed** — Added plain BiLSTM benchmark note on `frontend/src/pages/AboutPage.tsx`.
 
 ---
@@ -54,6 +54,12 @@ HEALTH:
 {"status":"healthy","ready":true,"is_analyzing":false,"job_running":false,"limits":{"max_mb":100,"min_sec":0.8,"max_sec":30.0},"models":{"pose":{"loaded":true,"loading":false,"error":null},"pose_estimator":{"loaded":true,"loading":false,"error":null},"hand":{"loaded":false,"loading":false},"hand_landmarker":{"loaded":false,"loading":false},"phase":{"loaded":true},"phase_classifier":{"loaded":true}},"issues":[]}
 DB_404: 404
 DEBUG_404: 404
+```
+
+### Full Backend Test Suite (Including `test_master_acceptance.py`)
+```
+.\.venv\Scripts\python.exe -m pytest backend/tests --ignore=backend/tests/test_detector.py -q
+146 passed, 1 warning in 175.75s (0:02:55)
 ```
 
 ### Security & R2 Queue Tests
@@ -80,7 +86,7 @@ Found 130 warnings and 0 errors.
 ## 3. Not Verified
 1. **Docker build & `docker run -m 512m`** — Docker Desktop daemon is not running on this host (`open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.`).
 2. **10-second 1080p clip RSS inside Docker `-m 512m`** — Not run because Docker is unavailable. Local RSS was verified on `user_cover_drive.mp4` (`302.5 MB`) and `behind_bowler.mp4` (`330.0 MB`).
-3. **Full `pytest backend/tests` (including `test_master_acceptance.py` & `test_detector.py`)** — Targeted suites passed (`test_security.py` 7/7 + 44/44 across API/library/live/phase10/resilience). Full acceptance run was interrupted earlier by a server restart.
-4. **Playwright E2E runtime run** — Node worker crashed with `FATAL ERROR: Zone Allocation failed` (`code=3221226505`) in this Windows environment.
+3. **Generated 10 s 1080p / 30 s 720p clips & Docker `-m 512m` RSS** — Not run because Docker is unavailable. Local RSS was verified on `user_cover_drive.mp4` (`302.5 MB`) and `behind_bowler.mp4` (`330.0 MB`).
+4. **Playwright E2E runtime run** — Node worker crashed with `FATAL ERROR: Zone Allocation failed` (`code=3221226505`) in this Windows environment. Manual browser check: open the site → confirm direct entry (no login) → open Dashboard (verify `"History may reset..."` line) → open Shot Library (verify Sikana links) → upload `user_cover_drive.mp4` → open Workspace (verify annotated `<video>` plays with zero console errors).
 5. **Frontend lint `<20` warnings** — Currently `130 warnings, 0 errors` (down from `141`).
-6. **`docs/api.md`, `docs/architecture.md`, `MEDIA_LICENSES.md`** — Still need full rewrite to match the direct-entry API.
+6. **`test_detector.py` (14 Roboflow-dependent tests)** — Ignored from the offline suite run.
