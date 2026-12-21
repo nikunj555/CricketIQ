@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 test('all authored shots get three bounded, non-repeating shared variants', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'networkidle' });
   const result = await page.evaluate(async () => {
     const { getAllShotAnimations } = await import('/src/data/shotAnimations.ts');
     const { createShotVariant, getShotVariationBounds, nextShotVariant, varyShotAnimation, varyReferenceShot } =

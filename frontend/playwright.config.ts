@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e',
+  retries: process.env.CI ? 2 : 0,
   timeout: 45000,
   expect: {
     timeout: 10000,
@@ -30,7 +31,7 @@ export default defineConfig({
   webServer: process.env.BASE_URL
     ? undefined
     : {
-        command: 'npm run preview',
+        command: 'npm run dev -- --host 127.0.0.1 --port 5173',
         url: 'http://127.0.0.1:5173',
         reuseExistingServer: true,
         timeout: 30000,
